@@ -41,6 +41,7 @@ chat-ai-tools/
 ├── tools/browser-mcp/         Headless Chrome MCP server (puppeteer-core)
 ├── tools/chromium-mcp/        Chromium extension + relay for controlling the user's browser
 ├── tools/calendar-mcp/        CalDAV calendar MCP server with change confirmation
+├── tools/outlook-calendar-mcp/ Outlook/Exchange EWS calendar MCP server with change confirmation
 ├── mAIld/                     GTK4/libadwaita desktop mail assistant (nested git repo)
 ├── assets/eu-ai-icons/        Official EU fully AI-generated badge (black/white)
 ├── scripts/serve.mjs          Static server for local development
@@ -346,6 +347,37 @@ that controls the user's own browser. Its invariants:
 - When changing the server, update `tools/calendar-mcp/README.md` and the root
   README.
 
+`tools/outlook-calendar-mcp/` is a local Outlook/Exchange EWS calendar MCP
+server. Its invariants:
+
+- **Local transports only.** HTTP mode binds to loopback and refuses a
+  non-loopback `HOST`; stdio keeps stdout for JSON-RPC only.
+- **HTTPS only except loopback.** Refuse an `http` EWS URL outside
+  localhost/127.0.0.1. Reject credentials embedded in `ewsUrl`.
+- **Native confirmation for every change.** `create_event` and
+  `respond_to_event` must call the confirmation dialog first. Allow once,
+  Allow for session, and Deny are the only choices. Never add a silent write
+  path. Session approvals live in memory and disappear on restart.
+- **Credentials stay server-side.** The EWS password or access token comes from
+  `secrets/outlook-calendar.json` (or `OUTLOOK_CALENDAR_CONFIG`), is never
+  logged, and is never included in tool results, dialogs, or audits.
+- **Reads are free, writes are gated.** Listing calendars/events and getting an
+  event are read-only. `readOnly` refuses both writes. Do not add delete,
+  arbitrary update, or bulk operations without a separate design.
+- **EWS XML is untrusted.** Escape every value, parse with a capped response
+  size, and never return raw XML or SOAP faults in tool results.
+- **UTC date-times.** Serialize non-all-day start/end as UTC with `Z`; all-day
+  events use date-only values with an exclusive end.
+- **NTLM is not supported.** Node `fetch` only speaks Basic or Bearer. Document
+  Basic over HTTPS, an access token, or a reverse proxy; do not claim NTLM
+  support.
+- Exchange sends the invitations when it creates the meeting; this tool does
+  not send email itself.
+- Tests must use a fake local EWS server and a fake dialog; they must never
+  contact a real Exchange server.
+- When changing the server, update `tools/outlook-calendar-mcp/README.md` and
+  the root README.
+
 `mAIld/` is a GTK4/libadwaita desktop mail assistant in a nested git repository.
 Its invariants:
 
@@ -504,6 +536,28 @@ The Thunderbird MCP server has a Linux cross-build under
 - Keep `build/windows/thunderbird-mcp/installer.nsi` and `installer-readme.txt`
   in sync with the server options, profile detection, and extension steps.
 
+The Outlook EWS calendar MCP server has a Linux cross-build under
+`build/windows/outlook-calendar-mcp/`:
+
+- `build-installer.sh` downloads matching Linux and Windows Node.js runtimes,
+  bundles `server.mjs` plus `fast-xml-parser` with esbuild, creates the SEA blob
+  with the Linux binary, injects it into the Windows `node.exe` with
+  `postject`, and compiles the NSIS installer with `makensis`.
+- The esbuild banner sets `MCP_SEA=1`. Keep the
+  `if (process.env.MCP_SEA === "1") main();` guard at the bottom of
+  `tools/outlook-calendar-mcp/server.mjs`.
+- `npm run build:outlook-calendar:windows` runs the script. `ZIP_ONLY=1` skips
+  NSIS; `SKIP_TESTS=1` skips the pre-build tests.
+- Outputs are `outlook-calendar-mcp.exe`, `outlook-calendar-mcp-setup.exe`,
+  `outlook-calendar-mcp-windows.zip`, `outlook-calendar.json.example`, and
+  `SHA256SUMS.txt` in `build/windows/outlook-calendar-mcp/out/`. Do not commit
+  `out/` or `.cache/`.
+- The installer does not create a real `outlook-calendar.json`; the user must
+  copy the example and enter the EWS URL and credentials.
+- Keep `build/windows/outlook-calendar-mcp/installer.nsi` and
+  `installer-readme.txt` in sync with the EWS config, tools, and confirmation
+  model.
+
 The Chromium MCP relay has a Linux cross-build under
 `build/windows/chromium-mcp/`:
 
@@ -608,6 +662,8 @@ npm run mcp:chromium      # Chromium control relay over HTTP (prints endpoint)
 npm run mcp:chromium:stdio # Chromium control relay over stdio
 npm run mcp:calendar      # CalDAV calendar MCP server over HTTP (prints endpoint)
 npm run mcp:calendar:stdio # CalDAV calendar MCP server over stdio
+npm run mcp:outlook-calendar      # Outlook/Exchange EWS calendar MCP server over HTTP
+npm run mcp:outlook-calendar:stdio # Outlook/Exchange EWS calendar MCP server over stdio
 npm run mcp:thunderbird   # Thunderbird MCP server over HTTP (default :8765)
 npm run mcp:thunderbird:stdio # Thunderbird MCP server over stdio
 cd mAIld && make test    # mAIld unittest suite (fake MCP + fake LLM)
@@ -616,6 +672,7 @@ npm run build:browser:windows # Windows exe + NSIS installer from Linux
 npm run build:thunderbird:windows # Windows exe + installer + extension XPI from Linux
 npm run build:chromium:windows # Chromium relay exe + installer + extension from Linux
 npm run build:calendar:windows # CalDAV calendar exe + installer from Linux
+npm run build:outlook-calendar:windows # Outlook EWS calendar exe + installer from Linux
 make -C build/windows             # build every Windows package this host supports
 make -C build/linux               # Chromium extension ZIP (add crx target for CRX)
 ```
@@ -662,6 +719,14 @@ Environment overrides:
   authentication).
 - `CALENDAR_CONFIG` — path to the CalDAV config (default
   `./secrets/calendar.json`).
+- `OUTLOOK_CALENDAR_CONFIG` — path to the EWS config (default
+  `./secrets/outlook-calendar.json`).
+- `OUTLOOK_CALENDAR_HTTP_PORT` — Outlook EWS calendar MCP HTTP port (default
+  `8768`).
+- `OUTLOOK_CALENDAR_TOKEN` — Bearer token required on `/mcp` when set (default:
+  no authentication).
+- `OUTLOOK_CALENDAR_CORS_ORIGIN` — comma-separated local origins for the EWS
+  calendar MCP HTTP mode.
 - `CALENDAR_MCP_DIALOG_TIMEOUT_MS` — native confirmation timeout (default
   `300000`).
 - `CORS_ORIGIN` — comma-separated allowed origins; defaults to localhost and
@@ -704,6 +769,9 @@ Environment overrides:
 - [ ] The calendar MCP server requires Allow once / Allow for session / Deny for
       every meeting creation or invitation response, and never logs CalDAV
       credentials.
+- [ ] The Outlook EWS calendar MCP server requires the same confirmation for
+      every meeting change, refuses non-loopback binds, and never logs or
+      returns EWS credentials or raw XML.
 - [ ] HTTP mode prints the endpoint in the documented form.
 - [ ] The proxy and development server bind to loopback only.
 - [ ] Client `system`/`developer` messages and tool fields are dropped by the

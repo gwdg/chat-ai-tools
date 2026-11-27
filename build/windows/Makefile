@@ -6,6 +6,7 @@ BROWSER_SCRIPT := $(ROOT)/build/windows/browser-mcp/build-installer.sh
 THUNDERBIRD_SCRIPT := $(ROOT)/build/windows/thunderbird-mcp/build-installer.sh
 CHROMIUM_SCRIPT := $(ROOT)/build/windows/chromium-mcp/build-installer.sh
 CALENDAR_SCRIPT := $(ROOT)/build/windows/calendar-mcp/build-installer.sh
+OUTLOOK_CALENDAR_SCRIPT := $(ROOT)/build/windows/outlook-calendar-mcp/build-installer.sh
 
 ZIP_ONLY ?= 0
 SKIP_TESTS ?= 0
@@ -15,7 +16,7 @@ WINDOWS_BUILD_CACHE ?= $(ROOT)/build/windows/.cache
 
 export ZIP_ONLY SKIP_TESTS NODE_VERSION WINDOWS_BUILD_CACHE
 
-.PHONY: help all browser thunderbird chromium calendar local-folder clean
+.PHONY: help all browser thunderbird chromium calendar outlook-calendar local-folder clean
 
 help:
 	@echo "Usage: make -C build/windows <target> [ZIP_ONLY=1] [SKIP_TESTS=1] [NODE_VERSION=22.22.1]"
@@ -25,6 +26,7 @@ help:
 	@echo "  thunderbird    Build thunderbird-mcp exe, NSIS installer, extension XPI, and ZIP"
 	@echo "  chromium       Build chromium-mcp relay exe, NSIS installer, extension, and ZIP"
 	@echo "  calendar       Build calendar-mcp exe, NSIS installer, and ZIP"
+	@echo "  outlook-calendar Build outlook-calendar-mcp exe, installer, and ZIP"
 	@echo "  local-folder   Build local-folder-mcp on Windows (skipped elsewhere)"
 	@echo "  clean          Remove all build outputs and downloaded runtimes"
 	@echo
@@ -32,7 +34,7 @@ help:
 	@echo "local-folder copies the running node.exe and must run on Windows with Inno Setup."
 	@echo "Set SKIP_LOCAL_FOLDER=1 to omit it even on Windows."
 
-all: browser thunderbird chromium calendar local-folder
+all: browser thunderbird chromium calendar outlook-calendar local-folder
 
 browser:
 	@echo "==> browser-mcp"
@@ -49,6 +51,10 @@ chromium:
 calendar:
 	@echo "==> calendar-mcp"
 	@bash "$(CALENDAR_SCRIPT)"
+
+outlook-calendar:
+	@echo "==> outlook-calendar-mcp"
+	@bash "$(OUTLOOK_CALENDAR_SCRIPT)"
 
 local-folder:
 	@if [ "$(SKIP_LOCAL_FOLDER)" = "1" ]; then \
@@ -87,5 +93,7 @@ clean:
 		"$(ROOT)/build/windows/chromium-mcp/.cache" \
 		"$(ROOT)/build/windows/calendar-mcp/out" \
 		"$(ROOT)/build/windows/calendar-mcp/.cache" \
+		"$(ROOT)/build/windows/outlook-calendar-mcp/out" \
+		"$(ROOT)/build/windows/outlook-calendar-mcp/.cache" \
 		"$(ROOT)/build/windows/.cache"
 	@echo "Removed Windows build outputs."

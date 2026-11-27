@@ -26,11 +26,15 @@
     "mcp:calendar": "node tools/calendar-mcp/server.mjs --http",
     "mcp:calendar:http": "node tools/calendar-mcp/server.mjs --http",
     "mcp:calendar:stdio": "node tools/calendar-mcp/server.mjs",
+    "mcp:outlook-calendar": "node tools/outlook-calendar-mcp/server.mjs --http",
+    "mcp:outlook-calendar:http": "node tools/outlook-calendar-mcp/server.mjs --http",
+    "mcp:outlook-calendar:stdio": "node tools/outlook-calendar-mcp/server.mjs",
     "build:windows": "node build/windows/local-folder-mcp/build-sea.mjs",
     "build:browser:windows": "bash build/windows/browser-mcp/build-installer.sh",
     "build:thunderbird:windows": "bash build/windows/thunderbird-mcp/build-installer.sh",
     "build:chromium:windows": "bash build/windows/chromium-mcp/build-installer.sh",
     "build:calendar:windows": "bash build/windows/calendar-mcp/build-installer.sh",
+    "build:outlook-calendar:windows": "bash build/windows/outlook-calendar-mcp/build-installer.sh",
     "build:chromium:extension": "make -C build/linux"
   },
   "engines": {

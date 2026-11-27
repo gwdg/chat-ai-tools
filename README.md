@@ -23,12 +23,14 @@ configuration without copying the whole Chat AI front end.
 | `tools/browser-mcp/` | Local MCP server for headless Chrome: open and read pages, click, type, scroll, and screenshot |
 | `tools/chromium-mcp/` | Chromium extension + local MCP relay for controlling the user's browser with per-tab consent |
 | `tools/calendar-mcp/` | CalDAV calendar MCP server with native confirmation for meeting changes |
+| `tools/outlook-calendar-mcp/` | Outlook/Exchange EWS calendar MCP server with native confirmation for meeting changes |
 | `mAIld/` | GTK4/libadwaita desktop mail assistant (nested repository; Python + PyGObject) |
 | `build/windows/local-folder-mcp/` | Standalone Windows executable (Node SEA) and Inno Setup installer |
 | `build/windows/browser-mcp/` | Linux cross-build for the browser MCP Windows executable and NSIS installer |
 | `build/windows/thunderbird-mcp/` | Linux cross-build for the Thunderbird MCP Windows executable, extension XPI, and NSIS installer |
 | `build/windows/chromium-mcp/` | Linux cross-build for the Chromium MCP relay Windows executable and NSIS installer |
 | `build/windows/calendar-mcp/` | Linux cross-build for the CalDAV calendar MCP Windows executable and NSIS installer |
+| `build/windows/outlook-calendar-mcp/` | Linux cross-build for the Outlook EWS calendar MCP Windows executable and NSIS installer |
 | `build/linux/chromium-mcp/` | Linux packaging for the Chromium extension (ZIP and optional CRX) |
 | `README-Windows.txt` | Complete Windows build, install, and troubleshooting guide |
 | `assets/eu-ai-icons/` | Official EU “fully AI-generated” badge, black and white variants |
@@ -619,6 +621,31 @@ support. The config contains credentials and lives under the gitignored
 See [tools/calendar-mcp/README.md](tools/calendar-mcp/README.md) for setup,
 tools, and security notes.
 
+## Outlook calendar MCP server
+
+`tools/outlook-calendar-mcp/` is a local MCP server for Outlook/Exchange
+on-premise calendars over EWS. It lists calendars and events, reads details,
+creates meetings with invited attendees, and accepts/declines/tentatively
+accepts invitations.
+
+```bash
+cp secrets/outlook-calendar.json.example secrets/outlook-calendar.json
+# edit ewsUrl, username/password (or accessToken), and email
+npm --prefix tools/outlook-calendar-mcp install
+npm run mcp:outlook-calendar
+# MCP: http://127.0.0.1:8768/mcp
+```
+
+Every write opens a native confirmation dialog with **Allow once**, **Allow for
+session**, or **Deny**. Exchange sends the invitations when the meeting is
+created. The config contains a password or token and lives under the gitignored
+`secrets/` folder.
+
+Node's `fetch` does not implement NTLM. Use Basic auth over HTTPS, an access
+token, or a reverse proxy that accepts Basic/Bearer and speaks NTLM to Exchange.
+See [tools/outlook-calendar-mcp/README.md](tools/outlook-calendar-mcp/README.md)
+for setup, tools, and security notes.
+
 ## Browser MCP server
 
 `tools/browser-mcp/` gives an assistant a local headless Chrome browser. It
@@ -763,12 +790,15 @@ npm run mcp:chromium      # Chromium browser-control relay over HTTP
 npm run mcp:chromium:stdio # Chromium relay over stdio (extension still uses the WebSocket port)
 npm run mcp:calendar      # CalDAV calendar MCP server over HTTP
 npm run mcp:calendar:stdio # CalDAV calendar MCP server over stdio
+npm run mcp:outlook-calendar      # Outlook/Exchange EWS calendar MCP server over HTTP
+npm run mcp:outlook-calendar:stdio # Outlook/Exchange EWS calendar MCP server over stdio
 npm run mcp:thunderbird   # Thunderbird MCP server over HTTP on :8765
 npm run mcp:thunderbird:stdio # Thunderbird MCP server over stdio
 npm run build:browser:windows     # Windows exe + installer from Linux (needs nsis)
 npm run build:thunderbird:windows # Windows exe + installer + extension XPI from Linux
 npm run build:chromium:windows    # Chromium relay exe + installer + extension from Linux
 npm run build:calendar:windows    # CalDAV calendar exe + installer from Linux
+npm run build:outlook-calendar:windows # Outlook EWS calendar exe + installer from Linux
 make -C build/windows             # build every Windows package this host supports
 make -C build/linux               # Chromium extension ZIP (make ... crx for CRX)
 ```
