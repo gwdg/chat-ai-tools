@@ -442,13 +442,16 @@ async function markMessage(command) {
     }
   }
   if (!headerMessageId) throw new Error("messageId or headerMessageId is required");
-  return browser.mcpFlags.markMessage(
+  const args = [
     String(headerMessageId).replace(/^<|>$/g, ""),
     command.read,
     command.answered,
     command.accountKey,
-    command.priority,
-  );
+  ];
+  // Only pass the fifth argument when it is actually used. Older extension
+  // builds declare four parameters and reject an extra undefined argument.
+  if (typeof command.priority === "number") args.push(command.priority);
+  return browser.mcpFlags.markMessage(...args);
 }
 
 async function searchMessages(command) {

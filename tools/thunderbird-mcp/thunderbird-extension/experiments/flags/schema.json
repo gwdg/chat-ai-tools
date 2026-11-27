@@ -37,6 +37,12 @@
             "type": "string",
             "optional": true,
             "description": "Restrict the lookup to this Thunderbird account key."
+          },
+          {
+            "name": "priority",
+            "type": "integer",
+            "optional": true,
+            "description": "Thunderbird priority value (1-6). Omit to leave it unchanged."
           }
         ]
       },

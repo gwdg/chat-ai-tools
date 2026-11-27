@@ -222,6 +222,12 @@ The response echoes `fromDate`, `toDate`, and `lastDate`. `list_emails` also
 returns a `preview`/`snippet` and a `salutation` for each summary, so triage can
 often be done without opening the full message.
 
+`list_emails` accepts `offset` and `limit` (at most 500 per request). The server
+pages the extension internally until the requested window or the end of the
+folder is reached, so offsets past the first 5000 messages return real
+summaries rather than an empty page. The response includes `matched`, the number
+of messages that passed the filters within the fetched window.
+
 ## Using it with opencode
 
 Global config (`~/.config/opencode/opencode.json`):
@@ -307,6 +313,13 @@ session.
 answered and `answered: false` to clear the flag again. Clearing uses
 Thunderbird's message database `markReplied(key, false)` because
 `nsIMsgFolder` only exposes `addMessageDispositionState`.
+
+The privileged `mcpFlags.markMessage` API declares `messageId`, `read`,
+`answered`, `accountKey`, and the optional `priority`. Older extension builds
+declared only four parameters and rejected the extra argument with
+`Incorrect argument types for mcpFlags.markMessage`. After updating the
+extension, reload it under **Add-ons and Themes → Tools for all add-ons →
+Debug Add-ons** so Thunderbird reads the new schema.
 
 ## Limitations
 

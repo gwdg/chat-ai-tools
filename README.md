@@ -445,8 +445,13 @@ CRM MCP servers. It groups unread mail from one selected Thunderbird folder into
 clusters, summarizes and drafts with SAIA after session-only consent, logs real
 contacts to the CRM, and backs up every read/unread, answered/unanswered, and
 priority change for undo, including bulk changes where every selected message
-keeps its own backup and confirmation. It never sends mail, and every write
-needs the app's approval plus the MCP server's native dialog.
+keeps its own backup and confirmation. An **Urgent** cluster collects mail whose
+subject or snippet says it is urgent or names a deadline. It reads every unread
+message in the selected folder by paging `list_emails`, marks a single row read
+with one click or Space, and offers a bottom-center inbox assistant that turns
+natural-language requests into a local selection, filter, or approved flag
+change. It never sends mail, and every write needs the app's approval plus the
+MCP server's native dialog.
 
 ```bash
 cd mAIld

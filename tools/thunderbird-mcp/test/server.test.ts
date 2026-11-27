@@ -464,3 +464,49 @@ test("list_emails supports date windows and returns the salutation", async () =>
   }
 });
 
+
+test("list_emails pages past the old 5000-message ceiling", async () => {
+  const profile = makeTempProfile();
+  const state = makeFakeState();
+  const folderId = "folder-local-inbox";
+  for (let index = 0; index < 5005; index += 1) {
+    const date = new Date(
+      Date.UTC(2024, 1, 1, 0, 0, 0) + index * 60_000,
+    ).toISOString();
+    state.messages.push({
+      id: `bulk-${index}`,
+      headerMessageId: `bulk-${index}@example.com`,
+      subject: `Bulk message ${index}`,
+      author: "Bulk Sender <bulk@example.com>",
+      recipients: ["Bob Example <bob@example.net>"],
+      date,
+      read: false,
+      flagged: false,
+      folderId,
+      raw: `From: Bulk Sender <bulk@example.com>\nSubject: Bulk ${index}\n\nBody ${index}`,
+    });
+  }
+  const extension = startFakeExtension(profile.root, state);
+  const connection = await connect(profile.root);
+  try {
+    const listed = payload(
+      await connection.client.callTool({
+        name: "list_emails",
+        arguments: {
+          folder: "Local Folders/Inbox",
+          unreadOnly: true,
+          offset: 5000,
+          limit: 5,
+          includeSnippet: false,
+        },
+      }),
+    ) as { matched: number; messages: Array<{ id: string }> };
+    assert.equal(listed.messages.length, 5);
+    assert.equal(new Set(listed.messages.map((message) => message.id)).size, 5);
+    assert.ok(listed.matched > 5000);
+  } finally {
+    await connection.close();
+    extension.stop();
+    profile.cleanup();
+  }
+});

@@ -6,5 +6,8 @@ node_modules/
 .DS_Store
 reports/
 
+# Thunderbird MCP caches message content under its working directory.
+cache/
+
 # mAIld is a nested git repository with its own history and secrets.
 mAIld/

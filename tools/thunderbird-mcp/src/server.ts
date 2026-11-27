@@ -920,46 +920,74 @@ export function createServer(options: ServerOptions = {}): McpServer {
         if (toDate && toTime === undefined) {
           throw new UserError("Invalid toDate. Use ISO 8601 or a parseable date.");
         }
-        const extensionPage = await listMessagePageViaExtension(context.root, {
-          folderId: selected.id,
-          unreadOnly,
-          ...(fromDate ? { fromDate } : {}),
-          ...(toDate ? { toDate } : {}),
-          limit: 5000,
-          offset: 0,
-        });
-        const messages = extensionPage.messages;
-        const total = extensionPage.folder?.totalMessageCount ?? messages.length;
-        if (extensionPage.folder?.unreadMessageCount !== undefined) {
-          selected.unreadCount = extensionPage.folder.unreadMessageCount;
+        // The extension accepts a page offset, so keep fetching until this
+        // request's window (offset + limit) is covered or the folder ends.
+        // This removes the old fixed 5000-message ceiling and lets a client
+        // page through every unread message.
+        const FETCH_CHUNK = 5000;
+        const needed = offset + limit;
+        const seen = new Set<string>();
+        const messages: ExtensionMessage[] = [];
+        let total = 0;
+        let summaries: MessageSummary[] = [];
+        let matched: MessageSummary[] = [];
+        let fetchOffset = 0;
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const extensionPage = await listMessagePageViaExtension(context.root, {
+            folderId: selected.id,
+            unreadOnly,
+            ...(fromDate ? { fromDate } : {}),
+            ...(toDate ? { toDate } : {}),
+            limit: FETCH_CHUNK,
+            offset: fetchOffset,
+          });
+          const chunk = extensionPage.messages;
+          const folderTotal = extensionPage.folder?.totalMessageCount;
+          if (folderTotal !== undefined) total = folderTotal;
+          else if (!total) total = chunk.length;
+          if (extensionPage.folder?.unreadMessageCount !== undefined) {
+            selected.unreadCount = extensionPage.folder.unreadMessageCount;
+          }
+          const before = messages.length;
+          for (const message of chunk) {
+            const key = String(message.id);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            messages.push(message);
+          }
+          summaries = messages.map((message, index) =>
+            summarizeExtensionMessage(selected, message, index),
+          );
+          summaries.sort((left, right) => {
+            const leftTime = left.date ? Date.parse(left.date) : 0;
+            const rightTime = right.date ? Date.parse(right.date) : 0;
+            return leftTime - rightTime;
+          });
+          const conversationSubjects = attachConversationInfo(selected, summaries);
+          const conversationIds = resolveConversationIds(
+            conversation,
+            summaries,
+            conversationSubjects,
+          );
+          const filters: MessageFilters = {
+            from,
+            sender,
+            subject,
+            title,
+            conversation,
+            unreadOnly,
+            fromTime,
+            toTime,
+          };
+          matched = summaries.filter((summary) =>
+            matchesFilters(summary, filters, conversationIds),
+          );
+          if (matched.length >= needed) break;
+          if (chunk.length < FETCH_CHUNK) break;
+          // A full page that only repeats already seen ids would loop forever.
+          if (messages.length === before) break;
+          fetchOffset += chunk.length;
         }
-        const summaries = messages.map((message, index) =>
-          summarizeExtensionMessage(selected, message, index),
-        );
-        summaries.sort((left, right) => {
-          const leftTime = left.date ? Date.parse(left.date) : 0;
-          const rightTime = right.date ? Date.parse(right.date) : 0;
-          return leftTime - rightTime;
-        });
-        const conversationSubjects = attachConversationInfo(selected, summaries);
-        const conversationIds = resolveConversationIds(
-          conversation,
-          summaries,
-          conversationSubjects,
-        );
-        const filters: MessageFilters = {
-          from,
-          sender,
-          subject,
-          title,
-          conversation,
-          unreadOnly,
-          fromTime,
-          toTime,
-        };
-        const matched = summaries.filter((summary) =>
-          matchesFilters(summary, filters, conversationIds),
-        );
         matched.sort((left, right) => {
           const leftTime = left.date ? Date.parse(left.date) : 0;
           const rightTime = right.date ? Date.parse(right.date) : 0;
