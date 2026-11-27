@@ -22,6 +22,7 @@ configuration without copying the whole Chat AI front end.
 | `tools/browser-mcp/` | Local MCP server for headless Chrome: open and read pages, click, type, scroll, and screenshot |
 | `tools/chromium-mcp/` | Chromium extension + local MCP relay for controlling the user's browser with per-tab consent |
 | `tools/calendar-mcp/` | CalDAV calendar MCP server with native confirmation for meeting changes |
+| `mAIld/` | GTK4/libadwaita desktop mail assistant (nested repository; Python + PyGObject) |
 | `build/windows/local-folder-mcp/` | Standalone Windows executable (Node SEA) and Inno Setup installer |
 | `build/windows/browser-mcp/` | Linux cross-build for the browser MCP Windows executable and NSIS installer |
 | `build/windows/thunderbird-mcp/` | Linux cross-build for the Thunderbird MCP Windows executable, extension XPI, and NSIS installer |
@@ -33,8 +34,10 @@ configuration without copying the whole Chat AI front end.
 | `scripts/serve.mjs` | Static server for local development |
 | `tests/` | `node:test` suites for the client logic |
 
-No build step, no bundler, no runtime dependencies. Browser code works in modern
-browsers; Node code requires Node.js 18 or newer.
+The JavaScript tools have no build step, no bundler, and no runtime
+dependencies. Browser code works in modern browsers; Node code requires Node.js
+18 or newer. `mAIld/` is the exception: it is a Python GTK4 desktop app in its
+own repository and needs PyGObject plus a display.
 
 ## Quick start
 
@@ -435,6 +438,40 @@ override the default directory.
 See [tools/crm-mcp/README.md](tools/crm-mcp/README.md) and
 [RUNNING.md](tools/crm-mcp/RUNNING.md).
 
+## mAIld mail assistant
+
+`mAIld/` is a separate GTK4/libadwaita desktop app that uses the Thunderbird and
+CRM MCP servers. It groups unread mail into clusters, summarizes and drafts with
+SAIA after session-only consent, logs real contacts to the CRM, and backs up
+every read/unread, answered/unanswered, and priority change for undo. It never
+sends mail, and every write needs the app's approval plus the MCP server's
+native dialog.
+
+```bash
+npm --prefix tools/thunderbird-mcp install && npm --prefix tools/thunderbird-mcp run build
+npm --prefix tools/crm-mcp install && npm --prefix tools/crm-mcp run build
+npm run mcp:thunderbird   # http://127.0.0.1:8765/mcp
+npm run mcp:crm           # http://127.0.0.1:8766/mcp
+
+cd mAIld
+cp secrets/saia.example.json secrets/saia.json
+chmod 600 secrets/saia.json
+./bin/maild
+```
+
+The GUI needs GTK 4, libadwaita, and PyGObject. Headless diagnostics and triage
+work without a display:
+
+```bash
+python3 -m maild --check
+python3 -m maild --triage
+python3 -m maild --index
+```
+
+`mAIld/` is its own git repository so its history and secrets stay separate.
+See [mAIld/README.md](mAIld/README.md) for configuration, approval/backup
+details, privacy, and tests.
+
 ## Calendar MCP server
 
 `tools/calendar-mcp/` is a local CalDAV MCP server. It lists calendars and
@@ -601,6 +638,8 @@ npm run mcp:chromium      # Chromium browser-control relay over HTTP
 npm run mcp:chromium:stdio # Chromium relay over stdio (extension still uses the WebSocket port)
 npm run mcp:calendar      # CalDAV calendar MCP server over HTTP
 npm run mcp:calendar:stdio # CalDAV calendar MCP server over stdio
+npm run mcp:thunderbird   # Thunderbird MCP server over HTTP on :8765
+npm run mcp:thunderbird:stdio # Thunderbird MCP server over stdio
 npm run build:browser:windows     # Windows exe + installer from Linux (needs nsis)
 npm run build:thunderbird:windows # Windows exe + installer + extension XPI from Linux
 npm run build:chromium:windows    # Chromium relay exe + installer + extension from Linux

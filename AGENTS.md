@@ -12,10 +12,14 @@ The repository currently contains:
 - a `<chat-ai-widget>` custom element for embedding a chatbot in a webpage,
 - a minimal Node proxy that keeps the API key on the server,
 - a static example page with a predefined SAIA configuration,
-- tests for the client logic.
+- local MCP servers for folders, Thunderbird, CRM, browsers, and calendars,
+- tests for the client logic,
+- `mAIld/`, a GTK4/libadwaita desktop mail assistant in its own repository.
 
-There is no build step, no bundler, and no runtime dependency. The code targets
-modern browsers and Node.js 18 or newer.
+The JavaScript tools have no build step, no bundler, and no runtime dependency.
+They target modern browsers and Node.js 18 or newer. `mAIld/` is Python with
+PyGObject and needs GTK 4, libadwaita, and a display; its own `AGENTS.md` and
+`README.md` cover it.
 
 ## Layout
 
@@ -36,6 +40,7 @@ chat-ai-tools/
 ├── tools/browser-mcp/         Headless Chrome MCP server (puppeteer-core)
 ├── tools/chromium-mcp/        Chromium extension + relay for controlling the user's browser
 ├── tools/calendar-mcp/        CalDAV calendar MCP server with change confirmation
+├── mAIld/                     GTK4/libadwaita desktop mail assistant (nested git repo)
 ├── assets/eu-ai-icons/        Official EU fully AI-generated badge (black/white)
 ├── scripts/serve.mjs          Static server for local development
 ├── tests/                     node:test suites
@@ -320,6 +325,42 @@ that controls the user's own browser. Its invariants:
 - When changing the server, update `tools/calendar-mcp/README.md` and the root
   README.
 
+`mAIld/` is a GTK4/libadwaita desktop mail assistant in a nested git repository.
+Its invariants:
+
+- **No send path.** mAIld creates drafts and changes flags; it never sends mail.
+  Do not add SMTP or a send tool.
+- **Double approval for writes.** Every write starts with an in-app action and
+  continues through the MCP server's native confirmation dialog. Do not add a
+  silent or auto-approved write path.
+- **Session-only AI consent.** Consent lives in `MaildService._consent_granted`
+  in memory. Do not persist it in config, SQLite, or secrets. Without consent,
+  triage falls back to local rules and summaries/drafts stay disabled.
+- **No tools for the model.** The LLM receives text and returns text or JSON.
+  mAIld decides which MCP calls to make.
+- **Fail-closed backups.** Read/unread, answered/unanswered, priority changes,
+  and draft-with-mark-answered write a local snapshot first. If backups are
+  disabled or the snapshot cannot be written or indexed, abort the change.
+- **Additive CRM writes.** Match by exact email, then name. Never create a
+  contact automatically and never overwrite a non-empty CRM field.
+- **Untrusted text.** Mail, CRM values, and model output go to plain GTK labels.
+  Do not add markup or HTML rendering. Escape closing tags in prompts.
+- **Local state.** The SQLite file is `0600` in a `0700` directory; backup files
+  are `0600`. Never commit `mAIld/secrets/saia.json`.
+- **No secrets in logs.** Never log keys, tokens, message bodies, subjects, or
+  addresses. The logger writes to stderr only.
+- **One GTK thread.** MCP and LLM work runs in `maild/ui/worker.py`; only
+  `GLib.idle_add` callbacks touch widgets.
+- **Keep the AI disclosure and Data privacy statement.** The main window must
+  state that the user is working with an AI assistant and offer the full
+  privacy text.
+- Tests use `unittest`, fake MCP clients, and a fake LLM; they must not need a
+  display, PyGObject, Thunderbird, a real CRM, or network access. The UI import
+  test stubs `gi` and is not a real GTK test.
+- There is no Windows or macOS package because the app needs GTK4/libadwaita and
+  the Linux-first native dialogs. Document that instead of silently skipping a
+  Windows build. The MCP servers keep their own Windows packages.
+
 ## Linux packaging
 
 Every Linux-packaged tool has its own subfolder under `build/linux/<tool>/`.
@@ -468,9 +509,10 @@ Every new tool or example must be documented. A feature is not complete until:
 1. Reusable code lives in `src/` or `tools/`, examples live in `examples/<name>/`.
 2. The README (or a local README) explains purpose, configuration, and how to
    run it.
-3. Logic has at least one test in `tests/` using `node:test`.
+3. Logic has at least one test in `tests/` using `node:test` (or `unittest`
+   for `mAIld/`).
 4. Example configuration contains no secrets.
-5. `npm test` passes.
+5. `npm test` passes, and `cd mAIld && make test` passes when `mAIld/` changed.
 6. The example has been started with `npm run dev` / `npm run proxy` and
    exercised, not just compiled.
 7. `AGENTS.md` is updated only with constraints verified in the code.
@@ -523,6 +565,10 @@ npm run mcp:chromium      # Chromium control relay over HTTP (prints endpoint)
 npm run mcp:chromium:stdio # Chromium control relay over stdio
 npm run mcp:calendar      # CalDAV calendar MCP server over HTTP (prints endpoint)
 npm run mcp:calendar:stdio # CalDAV calendar MCP server over stdio
+npm run mcp:thunderbird   # Thunderbird MCP server over HTTP (default :8765)
+npm run mcp:thunderbird:stdio # Thunderbird MCP server over stdio
+cd mAIld && make test    # mAIld unittest suite (fake MCP + fake LLM)
+cd mAIld && python3 -m maild --check # resolved mAIld configuration
 npm run build:browser:windows # Windows exe + NSIS installer from Linux
 npm run build:thunderbird:windows # Windows exe + installer + extension XPI from Linux
 npm run build:chromium:windows # Chromium relay exe + installer + extension from Linux
@@ -617,6 +663,9 @@ Environment overrides:
 - [ ] Client `system`/`developer` messages and tool fields are dropped by the
       proxy.
 - [ ] No secret is present in tracked files.
+- [ ] `mAIld` tests pass with `cd mAIld && make test`, and no AI consent is
+      persisted across launches.
+- [ ] Every `mAIld` flag change writes a backup first or aborts.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.

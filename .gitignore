@@ -5,3 +5,6 @@ node_modules/
 *.log
 .DS_Store
 reports/
+
+# mAIld is a nested git repository with its own history and secrets.
+mAIld/
