@@ -15,6 +15,7 @@ configuration without copying the whole Chat AI front end.
 | `src/chat-ai-widget.js` | `<chat-ai-widget>` custom element: a small embeddable chat UI |
 | `examples/embedded-chatbot/` | Example webpage with a predefined SAIA assistant configuration |
 | `examples/popup-chatbot/` | Same widget in popup/launcher mode |
+| `examples/docked-chatbot/` | Same widget docked into the bottom of the page layout |
 | `examples/proxy/server.mjs` | Minimal Node proxy that keeps the SAIA API key on the server |
 | `tools/local-folder-mcp/` | Read-only MCP server for local folders with native access confirmation dialogs |
 | `tools/thunderbird-mcp/` | Local Thunderbird MCP server + privileged extension; native mailbox access and action confirmation dialogs |
@@ -65,6 +66,7 @@ own repository and needs PyGObject plus a display.
 
    - Embedded: <http://127.0.0.1:8080/examples/embedded-chatbot/>
    - Popup: <http://127.0.0.1:8080/examples/popup-chatbot/>
+   - Docked: <http://127.0.0.1:8080/examples/docked-chatbot/>
 
 The API key stays in `secrets/back.json`; it is never sent to the browser.
 
@@ -192,6 +194,8 @@ The widget provides:
 - the official EU “fully AI-generated” badge next to the assistant title (black/white for light/dark mode),
 - a **Data privacy** link next to the badge that opens the full statement in an in-widget dialog,
 - optional popup mode with a fixed chat icon that opens and minimizes the panel,
+- optional docked mode that keeps the panel at the bottom of the page layout
+  without a floating window or launcher,
 - streaming responses,
 - a stop button,
 - a “New chat” button,
@@ -220,6 +224,7 @@ The widget provides:
 | `placeholder` | `Type your message…` | Composer placeholder |
 | `height` | `32rem` | Widget height |
 | `popup` | `false` | Render as a fixed chat icon that opens/minimizes the widget panel |
+| `dock` | `false` | Keep the panel in the page layout at the bottom instead of floating it. Takes precedence over `popup`. |
 
 String settings can also be passed as kebab-case attributes:
 
@@ -256,6 +261,41 @@ accessible label and `aria-expanded`, and the panel keeps the AI disclosure, EU
 badge, and Data privacy link.
 
 See `examples/popup-chatbot/` for a complete page.
+
+## Docked mode
+
+Set `dock: true` with `configure()`, or use the boolean attribute:
+
+```html
+<chat-ai-widget dock endpoint="http://127.0.0.1:8081"></chat-ai-widget>
+```
+
+In docked mode the panel stays in normal page flow at the bottom instead of
+floating over the content. There is no launcher and no minimize button: the
+conversation is always visible in its own area. The panel keeps the AI
+disclosure, EU badge, and Data privacy link.
+
+`dock` takes precedence over `popup` when both are set. A page that wants a
+persistent bottom bar should reserve the space in its layout, for example with a
+flex column whose main area scrolls. That keeps the dock from covering the page
+without a fixed overlay:
+
+```css
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+main { flex: 1; min-height: 0; overflow-y: auto; }
+chat-ai-widget { flex: none; width: 100%; }
+```
+
+The widget caps the dock at `min(--chat-height, 50vh)` so it stays usable on
+short screens. Set `height` to change the preferred size.
+
+See `examples/docked-chatbot/` for a complete page.
 
 ## AI-generated content badge
 

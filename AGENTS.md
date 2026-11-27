@@ -31,6 +31,7 @@ chat-ai-tools/
 ├── examples/
 │   ├── embedded-chatbot/      Example page + predefined configuration
 │   ├── popup-chatbot/         Popup/launcher example
+│   ├── docked-chatbot/        Bottom-docked example in the page layout
 │   └── proxy/
 │       ├── server.mjs         Minimal server-side proxy for Chat AI / SAIA
 │       └── request-policy.mjs Builds the backend-enforced chat request
@@ -59,8 +60,8 @@ Recommended flow for a public webpage:
 browser page → <chat-ai-widget> → local/deployed proxy → SAIA
 ```
 
-- The widget talks to an OpenAI-compatible endpoint and can render inline or as a
-  fixed popup launcher.
+- The widget talks to an OpenAI-compatible endpoint and can render inline, as a
+  fixed popup launcher, or docked into the bottom of the page layout.
 - The proxy holds the long-lived SAIA API key and forwards only the model list
   and chat completion requests.
 - The proxy builds the final request from `secrets/back.json`: model, system
@@ -147,6 +148,11 @@ status code alone.
   state, an `aria-label`, and `aria-expanded`. Opening and minimizing must not
   drop the conversation. The panel must keep the AI disclosure, EU badge, and
   Data privacy link.
+- In docked mode the panel stays in normal page flow at the bottom; it must not
+  become a fixed overlay and must not show the launcher. The AI disclosure, EU
+  badge, and Data privacy link stay visible. `dock` takes precedence over
+  `popup` when both are set. The docked example reserves its space with a flex
+  column whose main area scrolls; do not replace that with a fixed panel.
 - Keep the system prompt in `secrets/back.json`, not in browser code. The proxy
   must drop client system/developer messages and rebuild the request. Never log
   the system prompt or message content.
@@ -558,7 +564,7 @@ Keep these names stable unless a breaking change is intentional:
 - Widget configuration keys: `endpoint`, `model`, `systemPrompt`,
   `temperature`, `topP`, `maxTokens`, `token`, `serviceName`, `title`,
   `aiDisclosure`, `privacyLinkLabel`, `privacyDetails`, `aiIconAlt`,
-  `welcome`, `placeholder`, `height`, `popup`
+  `welcome`, `placeholder`, `height`, `popup`, `dock`
 - String attributes use kebab-case (`system-prompt`, `service-name`).
   Sampling values (`temperature`, `topP`, `maxTokens`) are for direct mode; the
   included proxy pins them from `back.json`.
@@ -656,6 +662,9 @@ Environment overrides:
       in the dialog.
 - [ ] The popup example opens and minimizes from the launcher icon and keeps its
       messages while minimized.
+- [ ] The docked example keeps the panel in the page layout at the bottom, with
+      no launcher and no fixed overlay, and keeps the AI disclosure, EU badge,
+      and Data privacy link visible.
 - [ ] The official EU fully AI-generated badge is next to the assistant title,
       visible, and has alt text.
 - [ ] The backend model, system prompt, sampling values, and limits from

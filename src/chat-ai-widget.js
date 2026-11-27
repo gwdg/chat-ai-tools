@@ -14,6 +14,7 @@
 //   </script>
 
 import { ChatAIClient } from "./chat-ai-client.js";
+import { resolveWidgetLayout } from "./chat-ai-widget-layout.js";
 
 const DEFAULTS = {
   endpoint: "http://127.0.0.1:8081",
@@ -35,6 +36,9 @@ const DEFAULTS = {
   placeholder: "Type your message…",
   height: "32rem",
   popup: false,
+  // Keep the panel in the page layout at the bottom instead of floating it.
+  // Takes precedence over popup when both are true.
+  dock: false,
 };
 
 const ATTRIBUTE_KEYS = {
@@ -403,6 +407,27 @@ const STYLES = `
     display: none;
   }
 
+  .shell.dock {
+    width: 100%;
+  }
+
+  .shell.dock .widget {
+    width: 100%;
+    /* Stay inside the viewport while remaining part of the page layout. The
+       page example reserves this space with a flex column, so the dock never
+       covers the content. */
+    max-height: min(var(--chat-height, 32rem), 50vh);
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .shell.dock .launcher {
+    display: none;
+  }
+
 `;
 
 const TEMPLATE = `
@@ -475,7 +500,7 @@ const TEMPLATE = `
 
 export class ChatAIWidget extends HTMLElement {
   static get observedAttributes() {
-    return [...Object.keys(ATTRIBUTE_KEYS), "popup"];
+    return [...Object.keys(ATTRIBUTE_KEYS), "popup", "dock"];
   }
 
   constructor() {
@@ -502,6 +527,7 @@ export class ChatAIWidget extends HTMLElement {
   attributeChangedCallback(name, oldValue, newValue) {
     if (oldValue === newValue || !this.isConnected) return;
     if (name === "popup" && newValue === null) this._config.popup = false;
+    if (name === "dock" && newValue === null) this._config.dock = false;
     this._applyAttributes();
     this._reset();
   }
@@ -537,6 +563,10 @@ export class ChatAIWidget extends HTMLElement {
 
     if (this.hasAttribute("popup")) {
       this._config.popup = this.getAttribute("popup") !== "false";
+    }
+
+    if (this.hasAttribute("dock")) {
+      this._config.dock = this.getAttribute("dock") !== "false";
     }
   }
 
@@ -635,21 +665,23 @@ export class ChatAIWidget extends HTMLElement {
     this._el.status.textContent = "";
     this._el.widget.style.setProperty("--chat-height", this._config.height);
     this._autosize();
-    this._applyPopupMode();
+    this._applyLayoutMode();
   }
 
-  _applyPopupMode() {
-    const popup = Boolean(this._config.popup);
+  _applyLayoutMode() {
+    const { dock, popup } = resolveWidgetLayout(this._config);
+    this._el.shell.classList.toggle("dock", dock);
     this._el.shell.classList.toggle("popup", popup);
     if (!popup) this._popupOpen = false;
 
     this._el.launcher.hidden = !popup;
     this._el.widget.hidden = popup && !this._popupOpen;
-    this._updateLauncher();
+    if (popup) this._updateLauncher();
   }
 
   _updateLauncher() {
-    if (!this._config.popup) return;
+    const { popup } = resolveWidgetLayout(this._config);
+    if (!popup) return;
 
     const open = this._popupOpen;
     this._el.launcher.dataset.open = open ? "true" : "false";
@@ -661,11 +693,12 @@ export class ChatAIWidget extends HTMLElement {
   }
 
   _togglePopup() {
-    if (!this._config.popup) return;
+    const { popup } = resolveWidgetLayout(this._config);
+    if (!popup) return;
 
     this._popupOpen = !this._popupOpen;
     if (!this._popupOpen) this._closePrivacyDialog();
-    this._applyPopupMode();
+    this._applyLayoutMode();
 
     if (this._popupOpen) this._el.input.focus();
   }
@@ -787,7 +820,8 @@ export class ChatAIWidget extends HTMLElement {
     } finally {
       this._controller = null;
       this._setStreaming(false);
-      if (!this._config.popup || this._popupOpen) this._el.input.focus();
+      const { popup } = resolveWidgetLayout(this._config);
+      if (!popup || this._popupOpen) this._el.input.focus();
     }
   }
 

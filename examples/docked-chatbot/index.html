@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Docked SAIA chatbot</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --page-bg: #f5f3f7;
+        --page-text: #241c2b;
+        --page-muted: #6b6072;
+        --page-card: #ffffff;
+        --page-border: #e6dfeb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page-bg: #17121b;
+          --page-text: #f2edf5;
+          --page-muted: #b5a9bd;
+          --page-card: #221b28;
+          --page-border: #3a3042;
+        }
+      }
+      * { box-sizing: border-box; }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        background: var(--page-bg);
+        color: var(--page-text);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        width: min(56rem, calc(100% - 2rem));
+        margin: 0 auto;
+        padding: 3rem 0;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: clamp(1.6rem, 4vw, 2.4rem);
+        letter-spacing: -0.02em;
+      }
+      .lead {
+        margin: 0 0 2rem;
+        color: var(--page-muted);
+        max-width: 68ch;
+      }
+      .card {
+        padding: 1.5rem;
+        border: 1px solid var(--page-border);
+        border-radius: 20px;
+        background: var(--page-card);
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      chat-ai-widget {
+        flex: none;
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Docked SAIA chatbot</h1>
+      <p class="lead">
+        This page embeds the same widget with <code>dock: true</code>. The chat
+        panel is part of the page layout at the bottom, so it does not float over
+        the content and does not need a launcher. The content above scrolls
+        inside its own area while the dock stays in place.
+        <a href="../embedded-chatbot/">Embedded variant</a> ·
+        <a href="../popup-chatbot/">Floating popup variant</a>.
+      </p>
+
+      <div class="card">
+        <p>
+          The dock still shows the AI disclosure, the official EU
+          “fully AI-generated” badge, and the <strong>Data privacy</strong> link.
+          The conversation stays in this page's memory.
+        </p>
+        <p>
+          Use <code>dock: true</code> with <code>configure()</code>, or the
+          boolean <code>dock</code> attribute on
+          <code>&lt;chat-ai-widget&gt;</code>. If both <code>dock</code> and
+          <code>popup</code> are set, the dock wins.
+        </p>
+        <p>
+          The widget itself stays in normal flow. A page that wants a persistent
+          bottom bar reserves the space with a flex column, as this example
+          does, rather than hiding the page behind a fixed overlay.
+        </p>
+      </div>
+    </main>
+
+    <chat-ai-widget id="chat" dock></chat-ai-widget>
+
+    <script type="module">
+      import { dockedConfig } from "./config.js";
+      import "../../src/chat-ai-widget.js";
+
+      await customElements.whenDefined("chat-ai-widget");
+      document.querySelector("#chat").configure(dockedConfig);
+    </script>
+  </body>
+</html>
