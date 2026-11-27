@@ -342,7 +342,18 @@ Its invariants:
   and draft-with-mark-answered write a local snapshot first. If backups are
   disabled or the snapshot cannot be written or indexed, abort the change.
 - **Additive CRM writes.** Match by exact email, then name. Never create a
-  contact automatically and never overwrite a non-empty CRM field.
+  contact automatically and never overwrite a non-empty CRM field. Automatic
+  updates on open apply only to non-mailing-list mail from an existing contact,
+  skip messages that already have a CRM link, honor `crm.auto_update`, and still
+  use the CRM server's native confirmation.
+- **Read state is reflected immediately.** A confirmed mark-read removes the
+  message from the unread list and from the session-only Recently read undo
+  box, whose Undo writes a backup and asks Thunderbird before marking it unread.
+  Never add a silent read or undo path, and never persist the Recently read
+  list.
+- **Colleagues comes from CRM membership.** A sender is a colleague only on an
+  exact email or full-name match in the CRM contact directory. Mailing-list mail
+  is never a colleague, and specific clusters keep precedence.
 - **Untrusted text.** Mail, CRM values, and model output go to plain GTK labels.
   Do not add markup or HTML rendering. Escape closing tags in prompts.
 - **Local state.** The SQLite file is `0600` in a `0700` directory; backup files
