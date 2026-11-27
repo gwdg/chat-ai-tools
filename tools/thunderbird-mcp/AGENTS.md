@@ -84,7 +84,11 @@ Tests must not depend on direct mbox parsing or native dialogs; pass a fake
   searched by `search_emails`.
 - Every mutating action asks separately through a native dialog:
   `create_draft`, `set_email_read` (read and unread), `set_email_priority`, and
-  `set_email_answered`.
+  `set_email_answered` (answered and unanswered).
+- `set_email_answered` takes an optional `answered` boolean. `false` clears the
+  replied flag through `nsIMsgDatabase.markReplied(key, false, null)`; the
+  folder API only exposes `addMessageDispositionState`. Keep both directions
+  behind the same native confirmation flow.
 - The dialog offers **Allow for session**, **Allow once**, and **Deny**. All
   three options must be visible without scrolling.
 - Session approvals are kept in memory. Read approvals are scoped to the

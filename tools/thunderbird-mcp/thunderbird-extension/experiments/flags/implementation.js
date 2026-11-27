@@ -542,11 +542,19 @@ var mcpFlags = class extends ExtensionCommon.ExtensionAPI {
             if (typeof read === "boolean") {
               folder.markMessagesRead([hdr], read);
             }
-            if (answered === true) {
-              folder.addMessageDispositionState(
-                hdr,
-                Components.interfaces.nsIMsgFolder.nsMsgDispositionState_Replied,
-              );
+            if (typeof answered === "boolean") {
+              if (answered) {
+                folder.addMessageDispositionState(
+                  hdr,
+                  Components.interfaces.nsIMsgFolder.nsMsgDispositionState_Replied,
+                );
+              } else {
+                // nsIMsgFolder only exposes addMessageDispositionState. The
+                // database API can clear the Replied flag and notifies the
+                // IMAP listener so the change syncs. Thunderbird JS passes
+                // null for the out stateChanged parameter.
+                db.markReplied(hdr.messageKey, false, null);
+              }
             }
             if (typeof priority === "number") {
               hdr.priority = priority;

@@ -237,6 +237,57 @@ test("set_email_priority changes the priority through the extension", async () =
   }
 });
 
+test("set_email_answered marks and clears the replied flag", async () => {
+  const profile = makeTempProfile();
+  const state = makeFakeState();
+  const extension = startFakeExtension(profile.root, state);
+  const connection = await connect(profile.root);
+  try {
+    const listed = payload(
+      await connection.client.callTool({
+        name: "list_emails",
+        arguments: { folder: "Local Folders/Inbox", limit: 10, includeSnippet: false },
+      }),
+    ) as { messages: Array<{ id: string }> };
+    const id = listed.messages[0].id;
+
+    const marked = payload(
+      await connection.client.callTool({
+        name: "set_email_answered",
+        arguments: { id, answered: true },
+      }),
+    ) as { replied: boolean; via: string };
+    assert.equal(marked.replied, true);
+    assert.equal(marked.via, "extension");
+    assert.equal(state.marked.length, 1);
+    assert.equal(state.marked[0].answered, true);
+
+    const cleared = payload(
+      await connection.client.callTool({
+        name: "set_email_answered",
+        arguments: { id, answered: false },
+      }),
+    ) as { replied: boolean; via: string };
+    assert.equal(cleared.replied, false);
+    assert.equal(cleared.via, "extension");
+    assert.equal(state.marked.length, 2);
+    assert.equal(state.marked[1].answered, false);
+
+    const defaultsToMark = payload(
+      await connection.client.callTool({
+        name: "set_email_answered",
+        arguments: { id },
+      }),
+    ) as { replied: boolean };
+    assert.equal(defaultsToMark.replied, true);
+    assert.equal(state.marked[2].answered, true);
+  } finally {
+    await connection.close();
+    extension.stop();
+    profile.cleanup();
+  }
+});
+
 test("read tools ask for native access approval and remember it", async () => {
   const profile = makeTempProfile();
   const state = makeFakeState();

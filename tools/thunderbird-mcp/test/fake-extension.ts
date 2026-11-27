@@ -29,6 +29,7 @@ export interface FakeMessage {
   date: string;
   read: boolean;
   flagged: boolean;
+  answered?: boolean;
   priority?: string;
   folderId: string;
   raw: string;
@@ -249,6 +250,9 @@ function handle(state: FakeExtensionState, command: Record<string, unknown>): un
       );
       if (!message) throw new Error("Message not found");
       if (typeof command.read === "boolean") message.read = command.read;
+      if (typeof command.answered === "boolean") {
+        message.answered = command.answered;
+      }
       if (typeof command.priority === "number") {
         const names: Record<number, string> = {
           1: "none",
@@ -265,7 +269,7 @@ function handle(state: FakeExtensionState, command: Record<string, unknown>): un
         folder: message.folderId,
         messageKey: message.id,
         read: message.read,
-        answered: Boolean(command.answered),
+        answered: Boolean(message.answered),
         priority: message.priority ?? "none",
       };
     }

@@ -140,7 +140,7 @@ If several profiles exist, `profiles.ini` defaults are preferred. Use
 | `create_draft` | Create a draft in Thunderbird. Never sends. Asks for native confirmation. With `inReplyTo`, quotes the original; `markReplied: true` asks separately to mark it answered. |
 | `set_email_read` | Mark a message read or unread through Thunderbird. Asks for native confirmation. |
 | `set_email_priority` | Set a message priority: `none`, `lowest`, `low`, `normal`, `high`, or `highest`. Asks for native confirmation. |
-| `set_email_answered` | Mark a message answered/replied through Thunderbird. Asks for native confirmation. |
+| `set_email_answered` | Set or clear the answered/replied flag through Thunderbird (`answered: true` or `false`). Asks for native confirmation. |
 | `list_session_approvals` | Show mail access and actions the user allowed for this server session. |
 
 ### Authentication
@@ -302,6 +302,11 @@ If no native dialog can be shown, the action fails closed with an error.
 Thunderbird's APIs through the extension, so Thunderbird performs the normal
 IMAP sync. Each change asks for native confirmation and can be approved for the
 session.
+
+`set_email_answered` accepts `answered: true` (default) to mark a message
+answered and `answered: false` to clear the flag again. Clearing uses
+Thunderbird's message database `markReplied(key, false)` because
+`nsIMsgFolder` only exposes `addMessageDispositionState`.
 
 ## Limitations
 

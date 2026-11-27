@@ -1655,13 +1655,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
     server.registerTool(
       "set_email_answered",
       {
-        title: "Mark an email as answered/replied",
+        title: "Set an email answered/replied flag",
         description:
-          "Mark the original message as answered/replied through the Thunderbird extension so IMAP flags sync. The user confirms the change in a native dialog and may allow it for the session.",
+          "Set or clear the answered/replied flag of a message through the Thunderbird extension so IMAP flags sync. The user confirms the change in a native dialog and may allow it for the session.",
         inputSchema: {
           id: z
             .string()
             .describe("Message id returned by list_emails or search_emails."),
+          answered: z
+            .boolean()
+            .optional()
+            .describe(
+              "true to mark the message answered/replied (default), false to clear the flag.",
+            ),
         },
         annotations: {
           readOnlyHint: false,
@@ -1670,9 +1676,10 @@ export function createServer(options: ServerOptions = {}): McpServer {
           openWorldHint: false,
         },
       },
-      async ({ id }) =>
-        guard("set_email_answered", { id }, async () => {
-            const selected = selectedProfile(options.profile);
+      async ({ id, answered }) =>
+        guard("set_email_answered", { id, answered }, async () => {
+          const selected = selectedProfile(options.profile);
+          const target = answered ?? true;
           const decoded = decodeMessageId(id);
           if (!decoded.messageId && !decoded.extensionId) {
             throw new UserError(
@@ -1686,8 +1693,10 @@ export function createServer(options: ServerOptions = {}): McpServer {
           );
           const accountKey = folder?.accountKey || decoded.folderId;
           await approvals.require(
-            `set_email_answered:${accountKey}`,
-            "mark a message as answered/replied",
+            `set_email_${target ? "answered" : "unanswered"}:${accountKey}`,
+            target
+              ? "mark a message as answered/replied"
+              : "clear the answered/replied flag",
             [
               `Account: ${folder?.accountLabel ?? accountKey}`,
               `Folder: ${folder?.path ?? decoded.folderId}`,
@@ -1699,7 +1708,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
             selected.root,
             decoded.messageId,
             undefined,
-            true,
+            target,
             decoded.extensionId,
             decoded.folderId,
           );
@@ -1707,8 +1716,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
             return {
               id,
               folder: decoded.folderId,
-              replied: true,
-              replyMarked: true,
+              replied: target,
+              replyMarked: target,
               via: "extension",
               extension: extension.result,
             };
