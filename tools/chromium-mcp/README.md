@@ -70,6 +70,8 @@ make start HOST=::1
 make start MCP_TOKEN=secret EXTENSION_TOKEN=ext-secret
 make start CORS_ORIGIN=http://localhost:8080
 make start COMMAND_TIMEOUT=300000
+make start SUPPRESS_CONSENT=1
+make start OBSERVE=1 OBSERVE_DELAY=1200
 ```
 
 After starting, the extension connects to `ws://127.0.0.1:8766/extension`
@@ -142,7 +144,8 @@ schemes) cannot be controlled.
 | `browser_read` | Read text or HTML, optionally from a selector |
 | `browser_snapshot` | List interactive elements with stable ids |
 | `browser_click` | Click by snapshot id, selector, or visible text |
-| `browser_type` | Fill a field and optionally submit with Enter |
+| `browser_type` | Fill one field and optionally submit with Enter |
+| `browser_fill_form` | Fill multiple fields in one action and optionally submit |
 | `browser_press` | Send a key to the focused element |
 | `browser_scroll` | Scroll or bring an element into view |
 | `browser_wait_for` | Wait for a selector or page text |
@@ -156,6 +159,65 @@ Actions use the page's DOM, not trusted OS-level input. Some sites may ignore
 synthetic key events. `browser_evaluate` can be blocked by a page's Content
 Security Policy. Screenshots capture the visible viewport, not the full page.
 
+### Form filling
+
+`browser_fill_form` fills several fields with one tab approval:
+
+```json
+{
+  "fields": [
+    { "text": "Name", "value": "Ada Lovelace" },
+    { "name": "email", "value": "ada@example.com" },
+    { "selector": "#country", "value": "DE" },
+    { "selector": "#subscribe", "checked": true }
+  ],
+  "submit": true
+}
+```
+
+It supports text inputs, textareas, selects, checkboxes, radios, and
+contenteditable fields. File inputs are rejected because browsers do not allow
+scripts to populate them. Submission either presses Enter / submits the form or
+clicks `submit_selector` / `submit_text` when provided.
+
+### Consent suppression
+
+Start the relay with:
+
+```bash
+npm run mcp:chromium -- --suppress-consent
+# or via Make:
+make -C tools/chromium-mcp start SUPPRESS_CONSENT=1
+```
+
+In this mode, tabs opened by the assistant itself (via `browser_open` with a new
+tab) are accessed without a confirmation dialog. Tabs that already existed in
+your browser still use the normal confirmation and session-grant behavior. The
+flag is intentionally limited to assistant-created tabs.
+
+### Observer mode
+
+```bash
+npm run mcp:chromium -- --observe
+# optional delay in milliseconds (default 900):
+npm run mcp:chromium -- --observe --observe-delay 1200
+# or via Make:
+make -C tools/chromium-mcp start OBSERVE=1 OBSERVE_DELAY=1200
+```
+
+Observer mode injects a visible in-page cursor, moves it to the target before
+clicking, surrounds the target with a labeled highlight box ("click", "open", or "fill")
+and a click ripple, keeps it visible for a few seconds, types character by
+character, and scrolls in small steps with delays. When
+`browser_open` navigates an existing tab, it outlines a matching link on the
+current page before navigating. New tabs get a brief viewport border and an
+"Opened <host>" badge. It is a presentation aid: the actual actions are still DOM
+events, not trusted OS-level mouse or keyboard input. The cursor is not shown on
+restricted pages because those tabs cannot be controlled.
+
+Both flags are also available as `MCP_CHROMIUM_SUPPRESS_CONSENT=1`,
+`MCP_CHROMIUM_OBSERVE=1`, and `MCP_CHROMIUM_OBSERVE_DELAY_MS=...`.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -167,6 +229,9 @@ Security Policy. Screenshots capture the visible viewport, not the full page.
 | `MCP_CHROMIUM_TOKEN` | Require this Bearer token on `/mcp` (default: no authentication) |
 | `MCP_CHROMIUM_EXTENSION_TOKEN` | Require this token in the extension hello message |
 | `MCP_CHROMIUM_COMMAND_TIMEOUT_MS` | Browser command timeout (default `180000`) |
+| `MCP_CHROMIUM_SUPPRESS_CONSENT` | `1` suppresses consent for assistant-opened tabs only |
+| `MCP_CHROMIUM_OBSERVE` | `1` enables the visible cursor and slow actions |
+| `MCP_CHROMIUM_OBSERVE_DELAY_MS` | Delay between observed actions (default `900`) |
 | `MCP_CHROMIUM_TRANSPORT` | Set to `http` to start HTTP mode without `--http` |
 
 ## Security notes

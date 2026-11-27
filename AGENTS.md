@@ -246,7 +246,12 @@ that controls the user's own browser. Its invariants:
 - **Confirmation for every tab access.** Every tool that reads or controls a tab
   must call the extension's tab-access check first. The extension opens a
   confirmation window with Allow once, Allow for session, and Deny. Do not add
-  an auto-allow path, bulk approval, or a hidden bypass.
+  a hidden bypass.
+- **Consent suppression is narrow.** `--suppress-consent` /
+  `MCP_CHROMIUM_SUPPRESS_CONSENT=1` may skip confirmation only for tabs the
+  assistant itself created and tracks as managed. Existing user tabs must keep
+  the normal confirmation/session-grant behavior. Never auto-approve a tab just
+  because its URL or opener looks familiar.
 - **Session grants are volatile and scoped.** Store them in
   `chrome.storage.session`, keyed by tab id and origin. Do not write them to
   disk. Revoke on tab removal and expose a revoke action in the extension popup.
@@ -261,7 +266,12 @@ that controls the user's own browser. Its invariants:
   `chrome://`, `edge://`, `about:`, `file:`, and other schemes are rejected.
 - **DOM actions, not trusted input.** Clicking and typing use synthetic DOM
   events; do not claim CAPTCHA solving or trusted OS-level input. Page CSP may
-  block `browser_evaluate`.
+  block `browser_evaluate`. Observer mode (`--observe`) is a visual in-page
+  cursor, target highlight/ripple, and delays, not trusted OS input.
+- **Form fill limits.** `browser_fill_form` may fill text fields, selects,
+  checkboxes, radios, and contenteditable fields with one tab approval. File
+  inputs must stay unsupported because browsers do not allow scripts to
+  populate them.
 - **One browser connection.** A newer extension connection replaces the older
   one. Do not silently multiplex commands across browsers.
 - Tests must not require Chrome. Cover the relay, URL policy, and grant keys;
@@ -553,6 +563,9 @@ Environment overrides:
 - `MCP_CHROMIUM_EXTENSION_TOKEN` — token required in the extension hello message
   when set.
 - `MCP_CHROMIUM_COMMAND_TIMEOUT_MS` — browser command timeout (default `180000`).
+- `MCP_CHROMIUM_SUPPRESS_CONSENT` — `1` skips consent only for assistant-opened tabs.
+- `MCP_CHROMIUM_OBSERVE` — `1` enables the visible cursor and slow actions.
+- `MCP_CHROMIUM_OBSERVE_DELAY_MS` — delay between observed actions (default `900`).
 - `CALENDAR_MCP_HTTP_PORT` — calendar MCP HTTP port (default `8767`).
 - `CALENDAR_MCP_CORS_ORIGIN` — comma-separated local origins for the calendar
   MCP HTTP mode; defaults to localhost/127.0.0.1.
@@ -591,6 +604,11 @@ Environment overrides:
       grants.
 - [ ] Chromium WebSocket upgrades require a `chrome-extension://` origin (or the
       configured extension token), and only http(s) tabs can be controlled.
+- [ ] `--suppress-consent` skips confirmation only for assistant-created tabs;
+      existing tabs still ask. Observer mode uses a visible in-page cursor and
+      never claims trusted OS input.
+- [ ] `browser_fill_form` fills supported fields with one tab approval and
+      rejects file inputs.
 - [ ] The calendar MCP server requires Allow once / Allow for session / Deny for
       every meeting creation or invitation response, and never logs CalDAV
       credentials.

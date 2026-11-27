@@ -1,5 +1,6 @@
 import {
   SNAPSHOT_ATTR,
+  canAutoApproveTab,
   isControllableUrl,
   normalizeNavigationUrl,
   originOf,
@@ -15,7 +16,10 @@ const state = {
   error: null,
   relayUrl: null,
   relayVersion: null,
+  modes: { suppressConsent: false, observe: false, observeDelayMs: 900 },
 };
+
+const mode = { suppressConsent: false, observe: false, observeDelayMs: 900 };
 
 let socket = null;
 let reconnectTimer = null;
@@ -56,7 +60,24 @@ function statusPayload() {
     relayUrl: state.relayUrl,
     relayVersion: state.relayVersion,
     version: VERSION,
+    modes: { ...mode },
   };
+}
+
+function observeDelay() {
+  const base = Math.max(100, Number(mode.observeDelayMs) || 900);
+  return Math.round(base * (0.8 + Math.random() * 0.4));
+}
+
+function applyModes(modes) {
+  mode.suppressConsent = modes?.suppressConsent === true;
+  mode.observe = modes?.observe === true;
+  const delay = Number(modes?.observeDelayMs);
+  mode.observeDelayMs =
+    Number.isFinite(delay) && delay >= 100
+      ? Math.min(Math.trunc(delay), 10_000)
+      : 900;
+  state.modes = { ...mode };
 }
 
 async function broadcastStatus() {
@@ -154,11 +175,13 @@ async function connect() {
 
     if (message.type === "hello-ok") {
       authRejected = false;
+      applyModes(message.modes);
       setState({
         connection: "connected",
         error: null,
         relayUrl: settings.relayUrl,
         relayVersion: message.version ?? null,
+        modes: { ...mode },
       });
       return;
     }
@@ -267,6 +290,30 @@ async function revokeAllGrants() {
   await chrome.storage.session.set({ grants: {} });
 }
 
+async function managedTabIds() {
+  const stored = await chrome.storage.session.get("managedTabs");
+  return new Set(
+    Array.isArray(stored.managedTabs) ? stored.managedTabs : [],
+  );
+}
+
+async function markManagedTab(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  const tabs = await managedTabIds();
+  tabs.add(tabId);
+  await chrome.storage.session.set({ managedTabs: [...tabs] });
+}
+
+async function unmarkManagedTab(tabId) {
+  const tabs = await managedTabIds();
+  if (!tabs.delete(tabId)) return;
+  await chrome.storage.session.set({ managedTabs: [...tabs] });
+}
+
+async function isManagedTab(tabId) {
+  return (await managedTabIds()).has(tabId);
+}
+
 function detailsFor(id) {
   const entry = pendingConfirmations.get(id);
   if (!entry) return null;
@@ -366,6 +413,14 @@ function requestAccess(tabId, purpose, urlOverride) {
     }
 
     const key = tabGrantKey(tabId, url);
+    if (
+      canAutoApproveTab({
+        suppressConsent: mode.suppressConsent,
+        managed: await isManagedTab(tabId),
+      })
+    ) {
+      return { tab, origin, key, choice: "managed" };
+    }
     if (await hasSessionGrant(key)) {
       return { tab, origin, key, choice: "session" };
     }
@@ -410,6 +465,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await unmarkManagedTab(tabId);
   const grants = await sessionGrants();
   const prefix = `${tabId}|`;
   let changed = false;
@@ -425,6 +481,13 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     if (entry.tabId === tabId) {
       void resolveConfirmation(id, "deny", "The tab was closed.");
     }
+  }
+});
+
+chrome.tabs.onCreated.addListener(async (tab) => {
+  if (!mode.suppressConsent || !Number.isInteger(tab.id)) return;
+  if (Number.isInteger(tab.openerTabId) && (await isManagedTab(tab.openerTabId))) {
+    await markManagedTab(tab.id);
   }
 });
 
@@ -489,39 +552,685 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-function locateElement({ id, selector, text }) {
-  if (id) {
-    return document.querySelector(
-      `[${SNAPSHOT_ATTR}="${CSS.escape(String(id))}"]`,
+function locateElement(target, attr, kind = "interactive", markAttr, markValue) {
+  const interactive =
+    "a,button,input,textarea,select,summary,[role='button'],[role='link'],[role='tab'],[role='menuitem'],[contenteditable='true'],[contenteditable='']";
+  const fields =
+    "input,textarea,select,[contenteditable='true'],[contenteditable='']";
+
+  let element = null;
+  if (target.id) {
+    element = document.querySelector(
+      `[${attr}="${CSS.escape(String(target.id))}"]`,
     );
-  }
-  if (selector) return document.querySelector(selector);
-  if (text) {
-    const wanted = String(text).trim().toLowerCase();
+  } else if (target.selector) {
+    element = document.querySelector(target.selector);
+  } else if (target.name) {
+    element = document.querySelector(
+      `[name="${CSS.escape(String(target.name))}"]`,
+    );
+  } else if (target.text) {
+    const wanted = String(target.text).trim().toLowerCase();
     const candidates = [
-      ...document.querySelectorAll(
-        "a,button,input,textarea,select,summary,[role='button'],[role='link'],[role='tab'],[role='menuitem'],[contenteditable='true'],[contenteditable='']",
-      ),
+      ...document.querySelectorAll(kind === "field" ? fields : interactive),
     ];
     let partial = null;
-    for (const element of candidates) {
-      const label = (
-        element.getAttribute("aria-label") ||
-        element.getAttribute("placeholder") ||
-        element.getAttribute("title") ||
-        element.innerText ||
-        element.value ||
+    for (const candidate of candidates) {
+      const explicitLabel =
+        candidate.getAttribute("aria-label") ||
+        candidate.getAttribute("placeholder") ||
+        candidate.getAttribute("title");
+      let associated = "";
+      if (!explicitLabel && candidate.id) {
+        const label = document.querySelector(
+          `label[for="${CSS.escape(candidate.id)}"]`,
+        );
+        associated = label ? label.innerText : "";
+      }
+      if (!associated) {
+        const wrapper = candidate.closest ? candidate.closest("label") : null;
+        associated = wrapper ? wrapper.innerText : "";
+      }
+      const labelText = (
+        explicitLabel ||
+        associated ||
+        candidate.innerText ||
+        candidate.value ||
         ""
       )
+        .replace(/\s+/g, " ")
         .trim()
         .toLowerCase();
-      if (!label) continue;
-      if (label === wanted) return element;
-      if (!partial && label.includes(wanted)) partial = element;
+      if (!labelText) continue;
+      if (labelText === wanted) {
+        element = candidate;
+        break;
+      }
+      if (!partial && labelText.includes(wanted)) partial = candidate;
     }
-    return partial;
+    if (!element) element = partial;
   }
-  return null;
+
+  if (!element) return null;
+  if (markAttr && markValue) element.setAttribute(markAttr, markValue);
+  element.scrollIntoView({ block: "center", inline: "center" });
+  const rect = element.getBoundingClientRect();
+  return {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+    tag: element.tagName.toLowerCase(),
+    type: element.type || "",
+    checked:
+      element instanceof HTMLInputElement &&
+      (element.type === "checkbox" || element.type === "radio")
+        ? element.checked
+        : undefined,
+  };
+}
+
+async function moveCursor(tabId, x, y) {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [
+      x,
+      y,
+      Math.max(180, Math.min(600, Math.round(mode.observeDelayMs * 0.6))),
+    ],
+    func: (x, y, moveMs) => {
+      let cursor = document.getElementById("__chromium_mcp_cursor");
+      if (!cursor) {
+        cursor = document.createElement("div");
+        cursor.id = "__chromium_mcp_cursor";
+        Object.assign(cursor.style, {
+          position: "fixed",
+          width: "20px",
+          height: "26px",
+          background: "#111",
+          border: "2px solid #fff",
+          borderRadius: "2px",
+          clipPath:
+            "polygon(0 0, 100% 58%, 56% 62%, 78% 100%, 58% 100%, 40% 66%, 0 100%)",
+          filter: "drop-shadow(0 0 3px rgba(0,0,0,.75))",
+          pointerEvents: "none",
+          zIndex: "2147483647",
+          transform: "translate(-2px, -2px)",
+          opacity: "0",
+        });
+        (document.documentElement || document.body).appendChild(cursor);
+      }
+      cursor.style.transition = `left ${moveMs}ms ease, top ${moveMs}ms ease, opacity 180ms ease`;
+      cursor.style.left = `${x}px`;
+      cursor.style.top = `${y}px`;
+      cursor.style.opacity = "1";
+      clearTimeout(window.__chromiumMcpCursorTimer);
+      window.__chromiumMcpCursorTimer = setTimeout(() => {
+        cursor.style.opacity = "0";
+      }, 8000);
+    },
+  });
+}
+
+async function showActionHighlight(tabId, rect, label = "action") {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [rect, label],
+    func: (target, actionLabel) => {
+      const existing = document.getElementById("__chromium_mcp_highlight");
+      if (existing) existing.remove();
+      const oldBadge = document.getElementById("__chromium_mcp_highlight_badge");
+      if (oldBadge) oldBadge.remove();
+      const box = document.createElement("div");
+      box.id = "__chromium_mcp_highlight";
+      Object.assign(box.style, {
+        position: "fixed",
+        left: `${target.left - 3}px`,
+        top: `${target.top - 3}px`,
+        width: `${Math.max(target.width + 6, 10)}px`,
+        height: `${Math.max(target.height + 6, 10)}px`,
+        border: "3px solid #2563eb",
+        borderRadius: "7px",
+        background: "rgba(37,99,235,.14)",
+        boxShadow:
+          "0 0 0 2px rgba(255,255,255,.85), 0 0 20px rgba(37,99,235,.75)",
+        pointerEvents: "none",
+        zIndex: "2147483646",
+        opacity: "1",
+        transition: "opacity 300ms ease",
+      });
+      (document.documentElement || document.body).appendChild(box);
+
+      const badge = document.createElement("div");
+      badge.id = "__chromium_mcp_highlight_badge";
+      badge.textContent = String(actionLabel || "action");
+      Object.assign(badge.style, {
+        position: "fixed",
+        left: `${Math.max(4, target.left)}px`,
+        top: `${Math.max(4, target.top - 26)}px`,
+        background: "#2563eb",
+        color: "#fff",
+        font: "600 11px system-ui, -apple-system, 'Segoe UI', sans-serif",
+        letterSpacing: ".02em",
+        padding: "3px 8px",
+        borderRadius: "999px",
+        boxShadow: "0 2px 10px rgba(0,0,0,.35)",
+        pointerEvents: "none",
+        zIndex: "2147483647",
+        opacity: "1",
+        transition: "opacity 300ms ease",
+      });
+      (document.documentElement || document.body).appendChild(badge);
+
+      const ripple = document.createElement("div");
+      Object.assign(ripple.style, {
+        position: "fixed",
+        left: `${target.x - 10}px`,
+        top: `${target.y - 10}px`,
+        width: "20px",
+        height: "20px",
+        borderRadius: "50%",
+        border: "3px solid #2563eb",
+        pointerEvents: "none",
+        zIndex: "2147483647",
+        transform: "scale(.4)",
+        opacity: ".9",
+        transition: "transform 500ms ease, opacity 500ms ease",
+      });
+      (document.documentElement || document.body).appendChild(ripple);
+      requestAnimationFrame(() => {
+        ripple.style.transform = "scale(2.4)";
+        ripple.style.opacity = "0";
+      });
+      setTimeout(() => ripple.remove(), 650);
+
+      clearTimeout(window.__chromiumMcpHighlightTimer);
+      window.__chromiumMcpHighlightTimer = setTimeout(() => {
+        box.style.opacity = "0";
+        badge.style.opacity = "0";
+        setTimeout(() => {
+          box.remove();
+          badge.remove();
+        }, 350);
+      }, 4500);
+    },
+  });
+}
+
+async function showOpenedOverlay(tabId, url) {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [url],
+    func: (targetUrl) => {
+      const oldFrame = document.getElementById("__chromium_mcp_opened_frame");
+      if (oldFrame) oldFrame.remove();
+      const oldBadge = document.getElementById("__chromium_mcp_opened_badge");
+      if (oldBadge) oldBadge.remove();
+
+      const frame = document.createElement("div");
+      frame.id = "__chromium_mcp_opened_frame";
+      Object.assign(frame.style, {
+        position: "fixed",
+        inset: "0",
+        border: "4px solid #2563eb",
+        boxShadow: "inset 0 0 24px rgba(37,99,235,.55)",
+        pointerEvents: "none",
+        zIndex: "2147483645",
+        opacity: "1",
+        transition: "opacity 500ms ease",
+      });
+      (document.documentElement || document.body).appendChild(frame);
+
+      let host = targetUrl;
+      try {
+        host = new URL(targetUrl).host || targetUrl;
+      } catch {
+        // Keep the raw URL.
+      }
+      const badge = document.createElement("div");
+      badge.id = "__chromium_mcp_opened_badge";
+      badge.textContent = `Opened ${host}`;
+      Object.assign(badge.style, {
+        position: "fixed",
+        top: "14px",
+        right: "14px",
+        background: "#2563eb",
+        color: "#fff",
+        font: "600 13px system-ui, -apple-system, 'Segoe UI', sans-serif",
+        padding: "7px 12px",
+        borderRadius: "999px",
+        boxShadow: "0 4px 16px rgba(0,0,0,.35)",
+        pointerEvents: "none",
+        zIndex: "2147483646",
+        opacity: "1",
+        transition: "opacity 500ms ease",
+      });
+      (document.documentElement || document.body).appendChild(badge);
+
+      setTimeout(() => {
+        frame.style.opacity = "0";
+        badge.style.opacity = "0";
+      }, 3200);
+      setTimeout(() => {
+        frame.remove();
+        badge.remove();
+      }, 3900);
+    },
+  });
+}
+
+async function highlightMatchingLink(tabId, targetUrl) {
+  if (!mode.observe) return false;
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [targetUrl],
+    func: (url) => {
+      let target;
+      try {
+        target = new URL(url, location.href);
+      } catch {
+        return null;
+      }
+      const link = [...document.querySelectorAll("a[href]")].find((anchor) => {
+        try {
+          const candidate = new URL(anchor.href, location.href);
+          return (
+            candidate.origin === target.origin &&
+            candidate.pathname === target.pathname &&
+            candidate.search === target.search
+          );
+        } catch {
+          return false;
+        }
+      });
+      if (!link) return null;
+      link.scrollIntoView({ block: "center", inline: "center" });
+      const rect = link.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+    },
+  });
+  if (!result.result) return false;
+  await moveCursor(tabId, result.result.x, result.result.y);
+  await showActionHighlight(tabId, result.result, "open");
+  await sleep(observeDelay());
+  return true;
+}
+
+async function locateObserve(tabId, target, kind = "interactive") {
+  const markAttr = "data-chromium-mcp-observe";
+  const markValue = `m${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [target, SNAPSHOT_ATTR, kind, markAttr, markValue],
+    func: locateElement,
+  });
+  if (!result.result) return null;
+  await moveCursor(tabId, result.result.x, result.result.y);
+  await sleep(observeDelay());
+  return { ...result.result, attr: markAttr, marker: markValue };
+}
+
+async function clearMarker(tabId, attr, marker) {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker],
+    func: (name, value) => {
+      const element = document.querySelector(`[${name}="${value}"]`);
+      if (element) element.removeAttribute(name);
+    },
+  });
+}
+
+async function locateField(tabId, target) {
+  const attr = "data-chromium-mcp-field";
+  const marker = `f${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [target, SNAPSHOT_ATTR, "field", attr, marker],
+    func: locateElement,
+  });
+  if (!result.result) return null;
+  return { ...result.result, attr, marker };
+}
+
+async function moveToMarker(tabId, attr, marker) {
+  if (!mode.observe) return;
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker],
+    func: (name, value) => {
+      const element = document.querySelector(`[${name}="${value}"]`);
+      if (!element) return null;
+      element.scrollIntoView({ block: "center", inline: "center" });
+      const rect = element.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+    },
+  });
+  if (!result.result) return;
+  await moveCursor(tabId, result.result.x, result.result.y);
+  await showActionHighlight(tabId, result.result, "fill");
+  await sleep(observeDelay());
+}
+
+async function focusField(tabId, attr, marker, clear) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker, clear],
+    func: (name, value, shouldClear) => {
+      const element = document.querySelector(`[${name}="${value}"]`);
+      if (!element) return { ok: false };
+      element.focus();
+      const tag = element.tagName.toLowerCase();
+      const type = String(element.type || "").toLowerCase();
+      const isContentEditable = element.isContentEditable === true;
+      const isSelect = tag === "select";
+      const isCheckable =
+        tag === "input" && (type === "checkbox" || type === "radio");
+      if (shouldClear && !isSelect && !isCheckable) {
+        if (isContentEditable) {
+          element.textContent = "";
+          element.dispatchEvent(
+            new InputEvent("input", { bubbles: true, data: "", inputType: "deleteContentBackward" }),
+          );
+        } else {
+          const prototype =
+            element instanceof HTMLTextAreaElement
+              ? HTMLTextAreaElement.prototype
+              : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+          if (setter) setter.call(element, "");
+          else element.value = "";
+          element.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+      return { ok: true, tag, type, isContentEditable, isSelect, isCheckable };
+    },
+  });
+  if (!result.result?.ok) throw new Error("The form field no longer exists.");
+  return result.result;
+}
+
+async function setFieldBulk(tabId, attr, marker, value, checked) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker, value, checked],
+    func: (name, markerValue, nextValue, nextChecked) => {
+      const element = document.querySelector(`[${name}="${markerValue}"]`);
+      if (!element) return false;
+      const tag = element.tagName.toLowerCase();
+      const type = String(element.type || "").toLowerCase();
+      if (tag === "select") {
+        const option = [...element.options].find(
+          (candidate) =>
+            candidate.value === nextValue ||
+            candidate.textContent.trim() === nextValue,
+        );
+        if (!option) return false;
+        element.value = option.value;
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }
+      if (tag === "input" && (type === "checkbox" || type === "radio")) {
+        const desired =
+          typeof nextChecked === "boolean"
+            ? nextChecked
+            : ["true", "1", "on", "yes"].includes(String(nextValue).toLowerCase());
+        element.checked = desired;
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }
+      if (element.isContentEditable) {
+        element.textContent = nextValue;
+        element.dispatchEvent(
+          new InputEvent("input", { bubbles: true, data: nextValue, inputType: "insertText" }),
+        );
+        return true;
+      }
+      const prototype =
+        element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      if (setter) setter.call(element, nextValue);
+      else element.value = nextValue;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    },
+  });
+  return Boolean(result.result);
+}
+
+async function appendFieldChar(tabId, attr, marker, character) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker, character],
+    func: (name, markerValue, char) => {
+      const element = document.querySelector(`[${name}="${markerValue}"]`);
+      if (!element) return false;
+      if (element.isContentEditable) {
+        element.textContent = `${element.textContent || ""}${char}`;
+        element.dispatchEvent(
+          new InputEvent("input", { bubbles: true, data: char, inputType: "insertText" }),
+        );
+        return true;
+      }
+      const prototype =
+        element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      const next = `${element.value || ""}${char}`;
+      if (setter) setter.call(element, next);
+      else element.value = next;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    },
+  });
+  return Boolean(result.result);
+}
+
+async function submitField(tabId, attr, marker) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker],
+    func: (name, markerValue) => {
+      const element = document.querySelector(`[${name}="${markerValue}"]`);
+      if (!element) return false;
+      const keys = ["keydown", "keypress", "keyup"];
+      for (const type of keys) {
+        element.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: "Enter",
+            code: "Enter",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+      const form =
+        element.closest && element.closest("form")
+          ? element.closest("form")
+          : null;
+      if (form && typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+        return true;
+      }
+      return false;
+    },
+  });
+  return Boolean(result.result);
+}
+
+async function clickMarker(tabId, attr, marker) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [attr, marker],
+    func: (name, markerValue) => {
+      const element = document.querySelector(`[${name}="${markerValue}"]`);
+      if (!element) return { ok: false, error: "No matching element." };
+      element.removeAttribute(name);
+      element.click();
+      return {
+        ok: true,
+        tag: element.tagName.toLowerCase(),
+        label: (
+          element.getAttribute("aria-label") ||
+          element.innerText ||
+          element.value ||
+          ""
+        )
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 160),
+      };
+    },
+  });
+  return result.result;
+}
+
+async function fillField(tabId, target, field, { keepMarker = false } = {}) {
+  const located = await locateField(tabId, target);
+  if (!located) throw new Error("A form field was not found.");
+  await moveToMarker(tabId, located.attr, located.marker);
+  const info = await focusField(
+    tabId,
+    located.attr,
+    located.marker,
+    field.clear !== false,
+  );
+  const value = typeof field.value === "string" ? field.value : "";
+  if (info.type === "file") {
+    await clearMarker(tabId, located.attr, located.marker);
+    throw new Error("File inputs are not supported by browser_fill_form.");
+  }
+  if (info.isSelect || info.isCheckable) {
+    const applied = await setFieldBulk(
+      tabId,
+      located.attr,
+      located.marker,
+      value,
+      field.checked,
+    );
+    if (!applied) throw new Error(`Could not set the field to "${value}".`);
+    if (mode.observe) await sleep(observeDelay());
+  } else if (mode.observe) {
+    const perChar = Math.max(40, Math.min(160, Math.round(observeDelay() / 8)));
+    for (const character of [...value]) {
+      const appended = await appendFieldChar(
+        tabId,
+        located.attr,
+        located.marker,
+        character,
+      );
+      if (!appended) throw new Error("The form field disappeared while typing.");
+      await sleep(perChar);
+    }
+  } else {
+    const applied = await setFieldBulk(
+      tabId,
+      located.attr,
+      located.marker,
+      value,
+      field.checked,
+    );
+    if (!applied) throw new Error(`Could not set the field to "${value}".`);
+  }
+  if (!keepMarker) await clearMarker(tabId, located.attr, located.marker);
+  return { ...info, attr: located.attr, marker: located.marker };
+}
+
+async function submitForm(tabId, target, selector, text) {
+  if (selector || text) {
+    if (mode.observe) {
+      const located = await locateObserve(
+        tabId,
+        { selector: selector || null, text: text || null },
+        "interactive",
+      );
+      if (!located) throw new Error("Submit button not found.");
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        args: [located.marker],
+        func: (marker) => {
+          const element = document.querySelector(
+            `[data-chromium-mcp-observe="${marker}"]`,
+          );
+          if (!element) return false;
+          element.removeAttribute("data-chromium-mcp-observe");
+          element.click();
+          return true;
+        },
+      });
+      await sleep(observeDelay());
+      return true;
+    }
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [selector || null, text || null],
+      func: (sel, label) => {
+        const element = sel
+          ? document.querySelector(sel)
+          : [...document.querySelectorAll("button,input[type='submit'],a")].find(
+              (candidate) =>
+                ((candidate.innerText || candidate.value || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .toLowerCase()
+                  .includes(String(label).toLowerCase())),
+            );
+        if (!element) return false;
+        element.click();
+        return true;
+      },
+    });
+    return Boolean(result.result);
+  }
+
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [target],
+    func: (locator) => {
+      let element = null;
+      if (locator.id) {
+        element = document.querySelector(
+          `[data-chromium-mcp-id="${CSS.escape(String(locator.id))}"]`,
+        );
+      } else if (locator.selector) {
+        element = document.querySelector(locator.selector);
+      } else if (locator.name) {
+        element = document.querySelector(
+          `[name="${CSS.escape(String(locator.name))}"]`,
+        );
+      }
+      if (!element) return false;
+      const form = element.closest ? element.closest("form") : null;
+      if (form && typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+        return true;
+      }
+      return false;
+    },
+  });
+  return Boolean(result.result);
 }
 
 function labelOf(element) {
@@ -600,15 +1309,17 @@ const handlers = {
   async "tabs.list"() {
     const tabs = await chrome.tabs.query({});
     const grants = await sessionGrants();
+    const managed = await managedTabIds();
     return tabs.map((tab) => {
       const url = tab.url || tab.pendingUrl || "";
       const key = tabGrantKey(tab.id, url);
-      const granted = Boolean(key && grants[key]);
+      const granted = Boolean(key && grants[key]) || managed.has(tab.id);
       return {
         id: tab.id,
         windowId: tab.windowId,
         active: tab.active,
         granted,
+        managed: managed.has(tab.id),
         restricted: !isControllableUrl(url),
         ...(granted ? { title: tab.title || "", url } : {}),
       };
@@ -642,6 +1353,7 @@ const handlers = {
     if (Number.isInteger(params.tabId)) {
       const tabId = params.tabId;
       await ensureAccess(params, "open a page in this tab", url);
+      if (mode.observe) await highlightMatchingLink(tabId, url);
       await chrome.tabs.update(tabId, { url });
       tab = await waitForTab(tabId, timeoutMs);
     } else if (params.newTab === false) {
@@ -650,17 +1362,25 @@ const handlers = {
         "open a page in this tab",
         url,
       );
+      if (mode.observe) await highlightMatchingLink(tabId, url);
       await chrome.tabs.update(tabId, { url });
       tab = await waitForTab(tabId, timeoutMs);
     } else {
       tab = await chrome.tabs.create({ url, active: true });
+      await markManagedTab(tab.id);
       try {
         await requestAccess(tab.id, "access the newly opened tab", url);
       } catch (error) {
+        await unmarkManagedTab(tab.id);
         await chrome.tabs.remove(tab.id).catch(() => undefined);
         throw error;
       }
       tab = await waitForTab(tab.id, timeoutMs);
+    }
+
+    if (mode.observe) {
+      await showOpenedOverlay(tab.id, url);
+      await sleep(observeDelay());
     }
 
     const summary = await readTab(
@@ -809,79 +1529,34 @@ const handlers = {
 
   async "page.click"(params) {
     const { tabId } = await ensureAccess(params, "click on this tab");
-    const [result] = await chrome.scripting.executeScript({
+    const target = {
+      id: params.id || null,
+      selector: params.selector || null,
+      text: params.text || null,
+      name: params.name || null,
+    };
+    const attr = mode.observe
+      ? "data-chromium-mcp-observe"
+      : "data-chromium-mcp-click";
+    const marker = `c${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const [located] = await chrome.scripting.executeScript({
       target: { tabId },
-      args: [
-        {
-          id: params.id || null,
-          selector: params.selector || null,
-          text: params.text || null,
-        },
-        SNAPSHOT_ATTR,
-      ],
-      func: (target, attr) => {
-        const locate = ({ id, selector, text }) => {
-          if (id) {
-            return document.querySelector(
-              `[${attr}="${CSS.escape(String(id))}"]`,
-            );
-          }
-          if (selector) return document.querySelector(selector);
-          if (text) {
-            const wanted = String(text).trim().toLowerCase();
-            const candidates = [
-              ...document.querySelectorAll(
-                "a,button,input,textarea,select,summary,[role='button'],[role='link'],[role='tab'],[role='menuitem'],[contenteditable='true'],[contenteditable='']",
-              ),
-            ];
-            let partial = null;
-            for (const element of candidates) {
-              const label = (
-                element.getAttribute("aria-label") ||
-                element.getAttribute("placeholder") ||
-                element.getAttribute("title") ||
-                element.innerText ||
-                element.value ||
-                ""
-              )
-                .trim()
-                .toLowerCase();
-              if (!label) continue;
-              if (label === wanted) return element;
-              if (!partial && label.includes(wanted)) partial = element;
-            }
-            return partial;
-          }
-          return null;
-        };
-
-        const element = locate(target);
-        if (!element) return { ok: false, error: "No matching element." };
-        element.scrollIntoView({ block: "center", inline: "center" });
-        element.click();
-        return {
-          ok: true,
-          tag: element.tagName.toLowerCase(),
-          label: (
-            element.getAttribute("aria-label") ||
-            element.innerText ||
-            element.value ||
-            ""
-          )
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 160),
-        };
-      },
+      args: [target, SNAPSHOT_ATTR, "interactive", attr, marker],
+      func: locateElement,
     });
-    if (!result.result?.ok) {
-      throw new Error(result.result?.error || "Click failed.");
+    if (!located.result) throw new Error("No matching element.");
+    if (mode.observe) {
+      await moveCursor(tabId, located.result.x, located.result.y);
+      await showActionHighlight(tabId, located.result, "click");
+      await sleep(observeDelay());
     }
-    await sleep(250);
+    const clicked = await clickMarker(tabId, attr, marker);
+    if (!clicked?.ok) throw new Error(clicked?.error || "Click failed.");
+    await sleep(mode.observe ? observeDelay() : 250);
     const tab = await chrome.tabs.get(tabId);
     return {
       tabId,
-      label: result.result.label || "",
+      label: clicked.label || "",
       url: tab.url || "",
       title: tab.title || "",
     };
@@ -892,126 +1567,99 @@ const handlers = {
       throw new Error("The value argument is required.");
     }
     const { tabId } = await ensureAccess(params, "type into this tab");
-    const [result] = await chrome.scripting.executeScript({
-      target: { tabId },
-      args: [
-        {
-          id: params.id || null,
-          selector: params.selector || null,
-          text: params.text || null,
-        },
-        params.value,
-        params.clear !== false,
-        params.submit === true,
-        SNAPSHOT_ATTR,
-      ],
-      func: (target, value, clear, submit, attr) => {
-        const locate = ({ id, selector, text }) => {
-          if (id) {
-            return document.querySelector(
-              `[${attr}="${CSS.escape(String(id))}"]`,
-            );
-          }
-          if (selector) return document.querySelector(selector);
-          if (text) {
-            const wanted = String(text).trim().toLowerCase();
-            const candidates = [
-              ...document.querySelectorAll(
-                "input,textarea,select,[contenteditable='true'],[contenteditable='']",
-              ),
-            ];
-            let partial = null;
-            for (const element of candidates) {
-              const label = (
-                element.getAttribute("aria-label") ||
-                element.getAttribute("placeholder") ||
-                element.getAttribute("title") ||
-                element.innerText ||
-                element.value ||
-                ""
-              )
-                .trim()
-                .toLowerCase();
-              if (!label) continue;
-              if (label === wanted) return element;
-              if (!partial && label.includes(wanted)) partial = element;
-            }
-            return partial;
-          }
-          return null;
-        };
-
-        const element = locate(target);
-        if (!element) return { ok: false, error: "No matching field." };
-        element.scrollIntoView({ block: "center", inline: "center" });
-        element.focus();
-
-        if (element.tagName === "SELECT") {
-          const option = [...element.options].find(
-            (candidate) =>
-              candidate.value === value ||
-              candidate.textContent.trim() === value,
-          );
-          if (!option) {
-            return { ok: false, error: `No option matches "${value}".` };
-          }
-          element.value = option.value;
-          element.dispatchEvent(new Event("input", { bubbles: true }));
-          element.dispatchEvent(new Event("change", { bubbles: true }));
-        } else if (element.isContentEditable) {
-          if (clear) element.textContent = "";
-          element.textContent = `${element.textContent || ""}${value}`;
-          element.dispatchEvent(
-            new InputEvent("input", {
-              bubbles: true,
-              data: value,
-              inputType: "insertText",
-            }),
-          );
-        } else {
-          const prototype =
-            element instanceof HTMLTextAreaElement
-              ? HTMLTextAreaElement.prototype
-              : HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(
-            prototype,
-            "value",
-          )?.set;
-          const next = clear ? value : `${element.value || ""}${value}`;
-          if (setter) setter.call(element, next);
-          else element.value = next;
-          element.dispatchEvent(new Event("input", { bubbles: true }));
-          element.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-
-        if (submit) {
-          const key = {
-            key: "Enter",
-            code: "Enter",
-            bubbles: true,
-            cancelable: true,
-          };
-          element.dispatchEvent(new KeyboardEvent("keydown", key));
-          element.dispatchEvent(new KeyboardEvent("keypress", key));
-          element.dispatchEvent(new KeyboardEvent("keyup", key));
-          const form =
-            element.closest && element.closest("form")
-              ? element.closest("form")
-              : null;
-          if (form && typeof form.requestSubmit === "function") {
-            form.requestSubmit();
-          }
-        }
-
-        return { ok: true, tag: element.tagName.toLowerCase() };
+    const target = {
+      id: params.id || null,
+      selector: params.selector || null,
+      text: params.text || null,
+      name: params.name || null,
+    };
+    const keepMarker = params.submit === true;
+    const info = await fillField(
+      tabId,
+      target,
+      {
+        value: params.value,
+        clear: params.clear !== false,
+        checked: params.checked,
       },
-    });
-    if (!result.result?.ok) {
-      throw new Error(result.result?.error || "Typing failed.");
+      { keepMarker },
+    );
+    if (params.submit === true) {
+      if (mode.observe) await sleep(observeDelay());
+      await submitField(tabId, info.attr, info.marker);
+      await clearMarker(tabId, info.attr, info.marker);
+      await sleep(mode.observe ? observeDelay() : 200);
+    } else {
+      await sleep(mode.observe ? observeDelay() : 200);
     }
-    await sleep(200);
     const tab = await chrome.tabs.get(tabId);
     return { tabId, url: tab.url || "", title: tab.title || "" };
+  },
+
+  async "page.fill"(params) {
+    const { tabId } = await ensureAccess(params, "fill a form on this tab");
+    const fields = Array.isArray(params.fields) ? params.fields : [];
+    if (!fields.length) throw new Error("At least one form field is required.");
+    const markers = [];
+    try {
+      for (const field of fields) {
+        const target = {
+          id: field.id || null,
+          selector: field.selector || null,
+          name: field.name || null,
+          text: field.text || null,
+        };
+        const info = await fillField(
+          tabId,
+          target,
+          {
+            value: typeof field.value === "string" ? field.value : "",
+            clear: field.clear !== false,
+            checked: field.checked,
+          },
+          { keepMarker: true },
+        );
+        markers.push({ attr: info.attr, marker: info.marker });
+        if (mode.observe) await sleep(observeDelay());
+      }
+
+      let submitted = false;
+      if (params.submit === true) {
+        if (params.submit_selector || params.submit_text) {
+          submitted = await submitForm(
+            tabId,
+            null,
+            params.submit_selector || null,
+            params.submit_text || null,
+          );
+        } else if (markers.length) {
+          const last = markers[markers.length - 1];
+          submitted = await submitField(tabId, last.attr, last.marker);
+        }
+        if (!submitted) {
+          throw new Error("Could not find a form or submit button.");
+        }
+        if (mode.observe) await sleep(observeDelay());
+      }
+
+      return {
+        tabId,
+        filled: fields.length,
+        submitted,
+        fields: fields.map(
+          (field, index) =>
+            field.name ||
+            field.text ||
+            field.selector ||
+            field.id ||
+            `field ${index + 1}`,
+        ),
+      };
+    } finally {
+      for (const marker of markers) {
+        await clearMarker(tabId, marker.attr, marker.marker);
+      }
+    }
   },
 
   async "page.press"(params) {
@@ -1020,6 +1668,7 @@ const handlers = {
     }
     const { tabId } = await ensureAccess(params, "send a key to this tab");
     const times = Math.min(Math.max(Number(params.times) || 1, 1), 20);
+    if (mode.observe) await sleep(observeDelay());
     await chrome.scripting.executeScript({
       target: { tabId },
       args: [params.key, times],
@@ -1048,7 +1697,7 @@ const handlers = {
         return { ok: true };
       },
     });
-    await sleep(150);
+    await sleep(mode.observe ? observeDelay() : 150);
     const tab = await chrome.tabs.get(tabId);
     return { tabId, url: tab.url || "", title: tab.title || "" };
   },
@@ -1061,6 +1710,72 @@ const handlers = {
       ? params.direction
       : "down";
     const amount = Math.min(Math.max(Number(params.amount) || 600, 1), 20_000);
+    if (mode.observe) {
+      const selector = params.selector || null;
+      if (selector) {
+        const [found] = await chrome.scripting.executeScript({
+          target: { tabId },
+          args: [selector],
+          func: (sel) => {
+            const element = document.querySelector(sel);
+            if (!element) return false;
+            element.scrollIntoView({ block: "start", inline: "nearest" });
+            return true;
+          },
+        });
+        if (!found.result) {
+          throw new Error(`No element matches selector: ${selector}`);
+        }
+        await sleep(observeDelay());
+      } else {
+        const [start] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => ({
+            scrollY: window.scrollY,
+            scrollHeight: document.documentElement.scrollHeight,
+            viewportHeight: window.innerHeight,
+          }),
+        });
+        let targetY = start.result.scrollY;
+        if (direction === "top") targetY = 0;
+        else if (direction === "bottom") {
+          targetY = Math.max(0, start.result.scrollHeight - start.result.viewportHeight);
+        } else {
+          targetY = start.result.scrollY + (direction === "up" ? -amount : amount);
+        }
+        let current = start.result.scrollY;
+        let guard = 0;
+        while (Math.abs(targetY - current) > 1 && guard < 200) {
+          guard += 1;
+          const step = Math.sign(targetY - current) * Math.min(120, Math.abs(targetY - current));
+          current += step;
+          const [moved] = await chrome.scripting.executeScript({
+            target: { tabId },
+            args: [current],
+            func: (top) => {
+              window.scrollTo({ top });
+              return {
+                scrollY: window.scrollY,
+                scrollHeight: document.documentElement.scrollHeight,
+                viewportHeight: window.innerHeight,
+              };
+            },
+          });
+          current = moved.result.scrollY;
+          await sleep(90);
+        }
+      }
+      const [position] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => ({
+          scrollY: window.scrollY,
+          scrollHeight: document.documentElement.scrollHeight,
+          viewportHeight: window.innerHeight,
+        }),
+      });
+      return { tabId, ...position.result };
+    }
+
     const [result] = await chrome.scripting.executeScript({
       target: { tabId },
       args: [direction, amount, params.selector || null],

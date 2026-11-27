@@ -8,9 +8,11 @@ import {
   createHttpServer,
   createMcpHandler,
   createRelay,
+  parseCliOptions,
   TOOLS,
 } from "../relay.mjs";
 import {
+  canAutoApproveTab,
   normalizeNavigationUrl,
   originOf,
   tabGrantKey,
@@ -129,6 +131,18 @@ test("normalizes URLs and builds tab grant keys", () => {
     tabGrantKey(7, "https://other.example/a"),
   );
   assert.equal(tabGrantKey(7, "chrome://settings"), null);
+  assert.equal(
+    canAutoApproveTab({ suppressConsent: true, managed: true }),
+    true,
+  );
+  assert.equal(
+    canAutoApproveTab({ suppressConsent: true, managed: false }),
+    false,
+  );
+  assert.equal(
+    canAutoApproveTab({ suppressConsent: false, managed: true }),
+    false,
+  );
 });
 
 test("advertises browser tools and formats calls", async () => {
@@ -162,10 +176,17 @@ test("advertises browser tools and formats calls", async () => {
           data: "iVBORw0KGgo=",
         };
       }
+      if (method === "page.fill") {
+        return { filled: 2, submitted: true, tabId: 1 };
+      }
       return { method, params };
     },
     status() {
-      return { connected: true, version: "0.1.0" };
+      return {
+        connected: true,
+        version: "0.1.0",
+        modes: { suppressConsent: true, observe: true, observeDelayMs: 1200 },
+      };
     },
   };
   const mcp = createMcpHandler(relay);
@@ -185,6 +206,7 @@ test("advertises browser tools and formats calls", async () => {
     arguments: {},
   });
   assert.match(status.content[0].text, /connected/i);
+  assert.match(status.content[0].text, /observer mode/i);
 
   const tabs = await mcp.handle("tools/call", {
     name: "browser_tabs",
@@ -203,6 +225,18 @@ test("advertises browser tools and formats calls", async () => {
     arguments: {},
   });
   assert.equal(shot.content[1].type, "image");
+
+  const filled = await mcp.handle("tools/call", {
+    name: "browser_fill_form",
+    arguments: {
+      fields: [
+        { name: "email", value: "ada@example.com" },
+        { selector: "#ok", checked: true },
+      ],
+      submit: true,
+    },
+  });
+  assert.match(filled.content[0].text, /Filled 2 form field/);
 
   const unknown = await mcp.handle("tools/call", {
     name: "browser_nope",
@@ -276,6 +310,42 @@ test("relays MCP requests to a connected extension", async () => {
     assert.deepEqual(await health.json(), { ok: true, extension: true });
 
     assert.deepEqual(commands, ["tabs.list", "page.read"]);
+    socket.close();
+  } finally {
+    await context.stop();
+  }
+});
+
+test("parses observer and consent CLI flags", () => {
+  const options = parseCliOptions([
+    "--http",
+    "--suppress-consent",
+    "--observe",
+    "--observe-delay",
+    "1200",
+  ]);
+  assert.equal(options.http, true);
+  assert.equal(options.suppressConsent, true);
+  assert.equal(options.observe, true);
+  assert.equal(options.observeDelayMs, 1200);
+});
+
+test("sends relay modes to the connected extension", async () => {
+  const context = await startHttpRelay({
+    relay: {
+      suppressConsent: true,
+      observe: true,
+      observeDelayMs: 1200,
+    },
+  });
+  try {
+    const { socket, hello } = await connectExtension(context.wsUrl);
+    assert.equal(hello.type, "hello-ok");
+    assert.deepEqual(hello.modes, {
+      suppressConsent: true,
+      observe: true,
+      observeDelayMs: 1200,
+    });
     socket.close();
   } finally {
     await context.stop();

@@ -9,6 +9,9 @@ MCP_TOKEN ?=
 EXTENSION_TOKEN ?=
 CORS_ORIGIN ?=
 COMMAND_TIMEOUT ?= 180000
+SUPPRESS_CONSENT ?= 0
+OBSERVE ?= 0
+OBSERVE_DELAY ?= 900
 
 ENTRY := $(CURDIR)/relay.mjs
 PIDFILE := $(CURDIR)/.chromium-mcp.pid
@@ -29,14 +32,25 @@ RUN_ENV += MCP_CHROMIUM_EXTENSION_TOKEN="$(EXTENSION_TOKEN)"
 STDIO_ENV += MCP_CHROMIUM_EXTENSION_TOKEN="$(EXTENSION_TOKEN)"
 endif
 
+MODE_FLAGS :=
+ifeq ($(SUPPRESS_CONSENT),1)
+MODE_FLAGS += --suppress-consent
+endif
+ifeq ($(OBSERVE),1)
+MODE_FLAGS += --observe --observe-delay $(OBSERVE_DELAY)
+endif
+
 .PHONY: help deps start stop restart status install test stdio clean
 
 help:
 	@echo "Usage: make <target> [PORT=8766] [HOST=127.0.0.1]"
 	@echo "                      [MCP_TOKEN=secret] [EXTENSION_TOKEN=secret]"
 	@echo "                      [CORS_ORIGIN=http://localhost:8080] [COMMAND_TIMEOUT=180000]"
+	@echo "                      [SUPPRESS_CONSENT=1] [OBSERVE=1] [OBSERVE_DELAY=900]"
 	@echo
 	@echo "  start    Install dependencies if needed, then run HTTP + WebSocket in the foreground (default)"
+	@echo "           SUPPRESS_CONSENT=1 skips consent only for assistant-opened tabs"
+	@echo "           OBSERVE=1 shows a cursor and slows actions for observation"
 	@echo "  stop     Stop a server started by this Makefile or listening on PORT"
 	@echo "  restart  Stop and start again"
 	@echo "  status   Show the pidfile and /health response"
@@ -65,7 +79,7 @@ start: deps
 	fi
 	@echo "Starting chromium-mcp on http://$(HOST):$(PORT)/mcp (Ctrl-C to stop)"
 	@echo "Extension WebSocket: ws://$(HOST):$(PORT)/extension"
-	@echo $$$$ > "$(PIDFILE)"; $(RUN_ENV) exec $(NODE) "$(ENTRY)" --http
+	@echo $$$$ > "$(PIDFILE)"; $(RUN_ENV) exec $(NODE) "$(ENTRY)" --http $(MODE_FLAGS)
 
 stop:
 	@if [ -f "$(PIDFILE)" ]; then \
@@ -111,7 +125,7 @@ test: deps
 stdio: deps
 	@echo "Starting chromium-mcp in stdio mode."
 	@echo "Extension WebSocket: ws://$(HOST):$(PORT)/extension"
-	@$(STDIO_ENV) $(NODE) "$(ENTRY)"
+	@$(STDIO_ENV) $(NODE) "$(ENTRY)" $(MODE_FLAGS)
 
 clean:
 	@rm -f "$(PIDFILE)"

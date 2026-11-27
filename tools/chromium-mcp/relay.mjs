@@ -39,9 +39,13 @@ const ELEMENT_ARGS = {
     type: "string",
     description: "CSS selector for the target element.",
   },
+  name: {
+    type: "string",
+    description: "Form field name attribute.",
+  },
   text: {
     type: "string",
-    description: "Visible text of the target element.",
+    description: "Visible text of the target element or its label.",
   },
 };
 
@@ -180,8 +184,70 @@ export const TOOLS = [
           type: "boolean",
           description: "Press Enter after typing.",
         },
+        checked: {
+          type: "boolean",
+          description: "Checked state for a checkbox or radio field.",
+        },
       },
       required: ["value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_fill_form",
+    description:
+      "Fill multiple fields on an approved tab in one action and optionally submit. Supports text inputs, textareas, selects, checkboxes/radios, and contenteditable fields. File inputs are not supported. The user approves the tab once for the whole form.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        fields: {
+          type: "array",
+          minItems: 1,
+          description: "Fields to fill, in order.",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+                description: "Element id from browser_snapshot.",
+              },
+              selector: { type: "string", description: "CSS selector." },
+              name: { type: "string", description: "Form field name." },
+              text: {
+                type: "string",
+                description: "Visible label, placeholder, or text.",
+              },
+              value: {
+                type: "string",
+                description: "Value to enter. For checkboxes, use checked instead.",
+              },
+              checked: {
+                type: "boolean",
+                description: "Checked state for a checkbox or radio.",
+              },
+              clear: {
+                type: "boolean",
+                description: "Clear the field first. Default true.",
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+        submit: {
+          type: "boolean",
+          description: "Submit the form after filling all fields.",
+        },
+        submit_selector: {
+          type: "string",
+          description: "CSS selector of a submit button to click.",
+        },
+        submit_text: {
+          type: "string",
+          description: "Visible text of a submit button to click.",
+        },
+      },
+      required: ["fields"],
       additionalProperties: false,
     },
   },
@@ -361,10 +427,21 @@ function tokenMatches(provided, expected) {
 export function createRelay({
   extensionToken = "",
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
+  suppressConsent = false,
+  observe = false,
+  observeDelayMs = 900,
   logger = () => {},
 } = {}) {
   const wsServer = new WebSocketServer({ noServer: true });
   const pending = new Map();
+  const modes = {
+    suppressConsent: suppressConsent === true,
+    observe: observe === true,
+    observeDelayMs: Math.min(
+      Math.max(Math.trunc(Number(observeDelayMs) || 900), 100),
+      10_000,
+    ),
+  };
   let active = null;
   let closed = false;
 
@@ -477,7 +554,11 @@ export function createRelay({
         }
         active = identity;
         ws.send(
-          JSON.stringify({ type: "hello-ok", version: SERVER_INFO.version }),
+          JSON.stringify({
+            type: "hello-ok",
+            version: SERVER_INFO.version,
+            modes,
+          }),
         );
         logger(
           `extension connected (version ${identity.version}, origin ${origin || "unknown"})`,
@@ -602,6 +683,7 @@ export function createRelay({
       version: active?.version ?? null,
       connectedAt: active?.connectedAt ?? null,
       origin: active?.origin ?? null,
+      modes: { ...modes },
     };
   }
 
@@ -634,10 +716,24 @@ async function callTool(relay, name, args) {
   try {
     if (name === "browser_status") {
       const status = relay.status();
+      if (!status.connected) {
+        return textResult(
+          "Extension not connected. Open the Chromium extension options and connect it to the relay.",
+        );
+      }
+      const modes = [];
+      if (status.modes?.suppressConsent) {
+        modes.push("consent suppressed for assistant-opened tabs");
+      }
+      if (status.modes?.observe) {
+        modes.push(
+          `observer mode (${status.modes.observeDelayMs} ms delay)`,
+        );
+      }
       return textResult(
-        status.connected
-          ? `Extension connected (version ${status.version}).`
-          : "Extension not connected. Open the Chromium extension options and connect it to the relay.",
+        `Extension connected (version ${status.version}).${
+          modes.length ? ` Modes: ${modes.join(", ")}.` : ""
+        }`,
       );
     }
 
@@ -703,6 +799,7 @@ async function callTool(relay, name, args) {
         tabId: args.tabId,
         id: args.id,
         selector: args.selector,
+        name: args.name,
         text: args.text,
       });
       return textResult(
@@ -715,13 +812,28 @@ async function callTool(relay, name, args) {
         tabId: args.tabId,
         id: args.id,
         selector: args.selector,
+        name: args.name,
         text: args.text,
         value: args.value,
         clear: args.clear,
         submit: args.submit,
+        checked: args.checked,
       });
       return textResult(
         `Typed into the tab.${args.submit ? " Submitted with Enter." : ""}\nURL: ${result.url}\nTitle: ${result.title}\nTab: ${result.tabId}`,
+      );
+    }
+
+    if (name === "browser_fill_form") {
+      const result = await relay.call("page.fill", {
+        tabId: args.tabId,
+        fields: args.fields,
+        submit: args.submit,
+        submit_selector: args.submit_selector,
+        submit_text: args.submit_text,
+      });
+      return textResult(
+        `Filled ${result.filled} form field(s).${result.submitted ? " Submitted the form." : ""}\nTab: ${result.tabId}`,
       );
     }
 
@@ -1107,7 +1219,7 @@ function parsePort(value, fallback) {
     : fallback;
 }
 
-function mainHttp() {
+function mainHttp(options) {
   const requestedHost = process.env.HOST || "127.0.0.1";
   if (!LOOPBACK_HOSTS.includes(requestedHost)) {
     console.error(
@@ -1126,7 +1238,14 @@ function mainHttp() {
     Number(process.env.MCP_CHROMIUM_COMMAND_TIMEOUT_MS) ||
     DEFAULT_COMMAND_TIMEOUT_MS;
 
-  const relay = createRelay({ extensionToken, commandTimeoutMs, logger: console.error });
+  const relay = createRelay({
+    extensionToken,
+    commandTimeoutMs,
+    suppressConsent: options.suppressConsent,
+    observe: options.observe,
+    observeDelayMs: options.observeDelayMs,
+    logger: console.error,
+  });
   const mcp = createMcpHandler(relay);
   const server = createHttpServer({ relay, mcp, token, corsOrigins });
 
@@ -1163,6 +1282,20 @@ function mainHttp() {
         ? "Extension authentication: token required"
         : "Extension authentication: chrome-extension origin only",
     );
+    console.log(
+      `Consent: ${
+        options.suppressConsent
+          ? "suppressed for tabs opened by the assistant; existing tabs still ask"
+          : "required for every tab access"
+      }`,
+    );
+    console.log(
+      `Observer mode: ${
+        options.observe
+          ? `on (visible cursor, ${options.observeDelayMs} ms delay)`
+          : "off"
+      }`,
+    );
   });
 
   let shuttingDown = false;
@@ -1177,7 +1310,7 @@ function mainHttp() {
   process.on("SIGTERM", shutdown);
 }
 
-function mainStdio() {
+function mainStdio(options) {
   const port = parsePort(
     process.env.MCP_CHROMIUM_EXTENSION_PORT,
     DEFAULT_HTTP_PORT,
@@ -1187,7 +1320,14 @@ function mainStdio() {
     Number(process.env.MCP_CHROMIUM_COMMAND_TIMEOUT_MS) ||
     DEFAULT_COMMAND_TIMEOUT_MS;
 
-  const relay = createRelay({ extensionToken, commandTimeoutMs, logger: console.error });
+  const relay = createRelay({
+    extensionToken,
+    commandTimeoutMs,
+    suppressConsent: options.suppressConsent,
+    observe: options.observe,
+    observeDelayMs: options.observeDelayMs,
+    logger: console.error,
+  });
   const mcp = createMcpHandler(relay);
   const server = createExtensionServer({ relay });
 
@@ -1204,6 +1344,20 @@ function mainStdio() {
       `Extension WebSocket: ws://127.0.0.1:${actualPort}/extension`,
     );
     console.error("chromium-mcp ready (stdio). Extension must be connected.");
+    console.error(
+      `Consent: ${
+        options.suppressConsent
+          ? "suppressed for assistant-opened tabs; existing tabs still ask"
+          : "required for every tab access"
+      }`,
+    );
+    console.error(
+      `Observer mode: ${
+        options.observe
+          ? `on (visible cursor, ${options.observeDelayMs} ms delay)`
+          : "off"
+      }`,
+    );
   });
 
   process.stdin.setEncoding("utf8");
@@ -1294,12 +1448,65 @@ function mainStdio() {
   }
 }
 
+function envFlag(value) {
+  return value === "1" || String(value).toLowerCase() === "true";
+}
+
+export function parseCliOptions(argv) {
+  const options = {
+    http:
+      argv.includes("--http") ||
+      process.env.MCP_CHROMIUM_TRANSPORT === "http",
+    suppressConsent: envFlag(process.env.MCP_CHROMIUM_SUPPRESS_CONSENT),
+    observe: envFlag(process.env.MCP_CHROMIUM_OBSERVE),
+    observeDelayMs:
+      Number(process.env.MCP_CHROMIUM_OBSERVE_DELAY_MS) || 900,
+  };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--http") {
+      options.http = true;
+    } else if (arg === "--suppress-consent") {
+      options.suppressConsent = true;
+    } else if (arg === "--observe") {
+      options.observe = true;
+    } else if (arg === "--observe-delay" && argv[index + 1]) {
+      options.observeDelayMs = Number(argv[index + 1]) || 900;
+      options.observe = true;
+      index += 1;
+    } else if (arg.startsWith("--observe-delay=")) {
+      options.observeDelayMs = Number(arg.slice(16)) || 900;
+      options.observe = true;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(
+        "Usage: relay.mjs [--http] [--suppress-consent] [--observe] [--observe-delay MS]",
+      );
+      console.log("");
+      console.log(
+        "--suppress-consent  Skip confirmations for tabs opened by the assistant; existing tabs still ask.",
+      );
+      console.log(
+        "--observe           Show an in-page cursor and slow actions for observation.",
+      );
+      console.log(
+        "--observe-delay MS  Delay between observed actions in milliseconds (default 900).",
+      );
+      process.exit(0);
+    }
+  }
+
+  options.observeDelayMs = Math.min(
+    Math.max(Math.trunc(Number(options.observeDelayMs) || 900), 100),
+    10_000,
+  );
+  return options;
+}
+
 function main() {
-  const useHttp =
-    process.argv.includes("--http") ||
-    process.env.MCP_CHROMIUM_TRANSPORT === "http";
-  if (useHttp) mainHttp();
-  else mainStdio();
+  const options = parseCliOptions(process.argv.slice(2));
+  if (options.http) mainHttp(options);
+  else mainStdio(options);
 }
 
 function isMainModule() {

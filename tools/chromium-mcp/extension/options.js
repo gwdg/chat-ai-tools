@@ -4,13 +4,20 @@ const tokenInput = document.getElementById("extensionToken");
 const statusElement = document.getElementById("status");
 const disconnectButton = document.getElementById("disconnect");
 
+function modeSuffix(status) {
+  const parts = [];
+  if (status.modes?.observe) parts.push("observer mode");
+  if (status.modes?.suppressConsent) parts.push("new-tab consent off");
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
 function renderStatus(status) {
   if (!status) {
     statusElement.textContent = "Unknown";
     return;
   }
   if (status.connection === "connected") {
-    statusElement.textContent = `Connected to ${status.relayUrl || "the relay"}`;
+    statusElement.textContent = `Connected to ${status.relayUrl || "the relay"}${modeSuffix(status)}`;
   } else if (status.connection === "connecting") {
     statusElement.textContent = `Connecting to ${status.relayUrl || "the relay"}…`;
   } else if (status.connection === "disabled") {

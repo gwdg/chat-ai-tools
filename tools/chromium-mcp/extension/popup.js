@@ -18,9 +18,12 @@ function render(status) {
   if (status.connection === "connected") {
     statusElement.textContent = "Connected";
     statusElement.classList.add("connected");
+    const modes = [];
+    if (status.modes?.observe) modes.push("observer mode");
+    if (status.modes?.suppressConsent) modes.push("new-tab consent off");
     detailElement.textContent = `${status.relayUrl || ""}${
       status.relayVersion ? ` · relay ${status.relayVersion}` : ""
-    }`;
+    }${modes.length ? ` · ${modes.join(", ")}` : ""}`;
     toggleButton.textContent = "Disconnect";
   } else if (status.connection === "disabled") {
     statusElement.textContent = "Disconnected";

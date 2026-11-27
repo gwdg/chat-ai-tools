@@ -552,6 +552,12 @@ memory for the browser session and can be revoked from the extension popup; a
 tab must be approved again if it navigates to another site. Tabs that are not
 approved hide their title and URL from `browser_tabs`.
 
+Start with `--suppress-consent` to skip prompts only for tabs the assistant
+opens; existing tabs still ask. `--observe` shows an in-page cursor and slows
+clicks, typing, and scrolling for observation. `browser_fill_form` fills text
+fields, selects, checkboxes, radios, and contenteditable fields in one action;
+file inputs are not supported.
+
 See [tools/chromium-mcp/README.md](tools/chromium-mcp/README.md) for the full
 tool list, configuration, and security notes.
 

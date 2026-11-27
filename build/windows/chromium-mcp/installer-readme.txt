@@ -71,6 +71,23 @@ If MCP_CHROMIUM_TOKEN is set, Chat AI must send:
 If MCP_CHROMIUM_EXTENSION_TOKEN is set, enter the same value on the extension
 Options page.
 
+Automation modes
+----------------
+The relay supports a visible observer mode and narrow consent suppression for
+tabs the assistant opens itself:
+
+    setx MCP_CHROMIUM_OBSERVE 1
+    setx MCP_CHROMIUM_OBSERVE_DELAY_MS 1200
+    setx MCP_CHROMIUM_SUPPRESS_CONSENT 1
+
+Restart the relay after setting them.
+
+- OBSERVE shows an in-page cursor and slows clicks, typing, and scrolling.
+- SUPPRESS_CONSENT skips confirmation only for tabs the assistant opened. Tabs
+  that already existed in your browser still ask for approval.
+- Use browser_fill_form to fill text fields, selects, checkboxes, radios, and
+  contenteditable fields in one approval. File inputs are not supported.
+
 Security
 --------
 - The relay binds to 127.0.0.1 only and is not reachable from the internet.

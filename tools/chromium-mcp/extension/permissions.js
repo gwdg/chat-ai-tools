@@ -38,3 +38,7 @@ export function normalizeNavigationUrl(input) {
   }
   return parsed.toString();
 }
+
+export function canAutoApproveTab({ suppressConsent, managed }) {
+  return suppressConsent === true && managed === true;
+}
