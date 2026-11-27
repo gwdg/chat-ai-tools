@@ -14,7 +14,12 @@
 //   </script>
 
 import { ChatAIClient } from "./chat-ai-client.js";
-import { resolveWidgetLayout } from "./chat-ai-widget-layout.js";
+import {
+  clampDockHeight,
+  DOCK_MIN_HEIGHT,
+  resolveWidgetLayout,
+} from "./chat-ai-widget-layout.js";
+import { renderMarkdown } from "./chat-ai-widget-markdown.js";
 
 const DEFAULTS = {
   endpoint: "http://127.0.0.1:8081",
@@ -39,6 +44,9 @@ const DEFAULTS = {
   // Keep the panel in the page layout at the bottom instead of floating it.
   // Takes precedence over popup when both are true.
   dock: false,
+  // Dock-only chrome. Both can be disabled per widget.
+  dockCollapsible: true,
+  dockResizable: true,
 };
 
 const ATTRIBUTE_KEYS = {
@@ -136,6 +144,54 @@ const STYLES = `
   .header .reset:hover {
     color: var(--chat-text);
     border-color: var(--chat-accent);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .dock-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--chat-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--chat-muted);
+    cursor: pointer;
+  }
+
+  .dock-toggle:hover {
+    color: var(--chat-text);
+    border-color: var(--chat-accent);
+  }
+
+  .dock-toggle:focus-visible {
+    outline: 2px solid var(--chat-accent);
+    outline-offset: 1px;
+  }
+
+  .dock-toggle svg {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .dock-toggle[hidden] {
+    display: none;
+  }
+
+  .dock-toggle-expand,
+  .shell.dock.collapsed .dock-toggle-collapse {
+    display: none;
+  }
+
+  .shell.dock.collapsed .dock-toggle-expand {
+    display: block;
   }
 
   .messages {
@@ -283,6 +339,94 @@ const STYLES = `
     border-bottom-left-radius: 4px;
   }
 
+  .bubble.markdown {
+    white-space: normal;
+  }
+
+  .bubble.markdown p {
+    margin: 0 0 0.5rem;
+  }
+
+  .bubble.markdown p:last-child,
+  .bubble.markdown ul:last-child,
+  .bubble.markdown ol:last-child,
+  .bubble.markdown pre:last-child,
+  .bubble.markdown blockquote:last-child {
+    margin-bottom: 0;
+  }
+
+  .bubble.markdown .md-heading {
+    margin: 0.6rem 0 0.3rem;
+    font-weight: 700;
+  }
+
+  .bubble.markdown .md-heading:first-child {
+    margin-top: 0;
+  }
+
+  .bubble.markdown .md-heading-1 {
+    font-size: 1.05rem;
+  }
+
+  .bubble.markdown .md-heading-2 {
+    font-size: 1rem;
+  }
+
+  .bubble.markdown .md-heading-3 {
+    font-size: 0.95rem;
+  }
+
+  .bubble.markdown ul,
+  .bubble.markdown ol {
+    margin: 0 0 0.5rem;
+    padding-left: 1.25rem;
+  }
+
+  .bubble.markdown li {
+    margin: 0.15rem 0;
+  }
+
+  .bubble.markdown code {
+    padding: 0.1rem 0.3rem;
+    border-radius: 5px;
+    background: var(--chat-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.88em;
+  }
+
+  .bubble.markdown pre {
+    margin: 0.45rem 0;
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--chat-border);
+    border-radius: 8px;
+    background: var(--chat-surface);
+    overflow-x: auto;
+  }
+
+  .bubble.markdown pre code {
+    padding: 0;
+    background: none;
+    font-size: 0.85em;
+  }
+
+  .bubble.markdown blockquote {
+    margin: 0.45rem 0;
+    padding-left: 0.65rem;
+    border-left: 3px solid var(--chat-border);
+    color: var(--chat-muted);
+  }
+
+  .bubble.markdown hr {
+    margin: 0.6rem 0;
+    border: 0;
+    border-top: 1px solid var(--chat-border);
+  }
+
+  .bubble.markdown a {
+    color: var(--chat-accent);
+    text-decoration: underline;
+  }
+
   .composer {
     display: flex;
     align-items: flex-end;
@@ -412,11 +556,13 @@ const STYLES = `
   }
 
   .shell.dock .widget {
+    position: relative;
     width: 100%;
     /* Stay inside the viewport while remaining part of the page layout. The
        page example reserves this space with a flex column, so the dock never
-       covers the content. */
-    max-height: min(var(--chat-height, 32rem), 50vh);
+       covers the content. The resize handle can grow it up to 90% of the
+       viewport; the example's main area simply gets less room. */
+    max-height: 85vh;
     border-right: 0;
     border-bottom: 0;
     border-left: 0;
@@ -424,8 +570,75 @@ const STYLES = `
     box-shadow: none;
   }
 
+  .shell.dock.collapsed .widget {
+    height: auto;
+    max-height: none;
+  }
+
+  .shell.dock.collapsed .welcome,
+  .shell.dock.collapsed .messages,
+  .shell.dock.collapsed .composer,
+  .shell.dock.collapsed .status {
+    display: none;
+  }
+
   .shell.dock .launcher {
     display: none;
+  }
+
+  .dock-resize {
+    display: none;
+  }
+
+  .shell.dock .dock-resize:not([hidden]) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    display: block;
+    height: 12px;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+
+  .shell.dock .dock-resize::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    width: 3rem;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--chat-border);
+    transform: translateX(-50%);
+  }
+
+  .shell.dock .dock-resize:hover::after,
+  .shell.dock .dock-resize:focus-visible::after {
+    background: var(--chat-accent);
+  }
+
+  .shell.dock .dock-resize:focus-visible {
+    outline: none;
+  }
+
+  .shell.dock.collapsed .dock-resize {
+    display: none;
+  }
+
+  @media (max-width: 40rem) {
+    .shell.dock .widget {
+      max-height: 100dvh;
+    }
+
+    .shell.dock .header {
+      padding: 0.6rem 0.75rem;
+    }
+
+    .shell.dock .composer {
+      padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 
 `;
@@ -433,6 +646,14 @@ const STYLES = `
 const TEMPLATE = `
   <div class="shell">
     <section class="widget" id="chat-widget-panel">
+      <div
+        class="dock-resize"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize chat panel"
+        tabindex="0"
+        hidden
+      ></div>
       <header class="header">
         <div class="header-title">
           <h2 class="title">SAIA Assistant</h2>
@@ -445,7 +666,37 @@ const TEMPLATE = `
             aria-controls="privacy-dialog"
           ></button>
         </div>
-        <button type="button" class="reset" title="Start a new conversation">New chat</button>
+        <div class="header-actions">
+          <button
+            type="button"
+            class="dock-toggle"
+            aria-controls="chat-widget-panel"
+            aria-expanded="true"
+            hidden
+          >
+            <svg class="dock-toggle-collapse" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M6 9l6 6 6-6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg class="dock-toggle-expand" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M6 15l6-6 6 6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button type="button" class="reset" title="Start a new conversation">New chat</button>
+        </div>
       </header>
       <aside class="notice" role="note">
         <p class="notice-ai"></p>
@@ -500,7 +751,13 @@ const TEMPLATE = `
 
 export class ChatAIWidget extends HTMLElement {
   static get observedAttributes() {
-    return [...Object.keys(ATTRIBUTE_KEYS), "popup", "dock"];
+    return [
+      ...Object.keys(ATTRIBUTE_KEYS),
+      "popup",
+      "dock",
+      "dock-collapsible",
+      "dock-resizable",
+    ];
   }
 
   constructor() {
@@ -512,6 +769,12 @@ export class ChatAIWidget extends HTMLElement {
     this._streaming = false;
     this._popupOpen = false;
     this._generation = 0;
+    //: Dock-only UI state. Height persists per element id in sessionStorage;
+    //: without an id, the dock keeps its configured height for this page load.
+    this._dockHeightPx = null;
+    this._dockCollapsed = false;
+    this._dockStateLoaded = false;
+    this._dockResizeState = null;
     this._build();
   }
 
@@ -528,6 +791,12 @@ export class ChatAIWidget extends HTMLElement {
     if (oldValue === newValue || !this.isConnected) return;
     if (name === "popup" && newValue === null) this._config.popup = false;
     if (name === "dock" && newValue === null) this._config.dock = false;
+    if (name === "dock-collapsible" && newValue === null) {
+      this._config.dockCollapsible = DEFAULTS.dockCollapsible;
+    }
+    if (name === "dock-resizable" && newValue === null) {
+      this._config.dockResizable = DEFAULTS.dockResizable;
+    }
     this._applyAttributes();
     this._reset();
   }
@@ -568,6 +837,16 @@ export class ChatAIWidget extends HTMLElement {
     if (this.hasAttribute("dock")) {
       this._config.dock = this.getAttribute("dock") !== "false";
     }
+
+    if (this.hasAttribute("dock-collapsible")) {
+      this._config.dockCollapsible =
+        this.getAttribute("dock-collapsible") !== "false";
+    }
+
+    if (this.hasAttribute("dock-resizable")) {
+      this._config.dockResizable =
+        this.getAttribute("dock-resizable") !== "false";
+    }
   }
 
   _build() {
@@ -603,7 +882,12 @@ export class ChatAIWidget extends HTMLElement {
       stop: wrapper.querySelector(".stop"),
       reset: wrapper.querySelector(".reset"),
       status: wrapper.querySelector(".status"),
+      dockToggle: wrapper.querySelector(".dock-toggle"),
+      dockResize: wrapper.querySelector(".dock-resize"),
     };
+
+    this._dockMoveHandler = (event) => this._moveDockResize(event);
+    this._dockEndHandler = () => this._endDockResize();
 
     const iconUrl = (file) =>
       new URL(`../assets/eu-ai-icons/${file}`, import.meta.url).href;
@@ -636,6 +920,15 @@ export class ChatAIWidget extends HTMLElement {
     this._el.input.addEventListener("input", () => this._autosize());
     this._el.stop.addEventListener("click", () => this._abort());
     this._el.reset.addEventListener("click", () => this._reset());
+    this._el.dockToggle.addEventListener("click", () =>
+      this._toggleDockCollapsed(),
+    );
+    this._el.dockResize.addEventListener("pointerdown", (event) =>
+      this._startDockResize(event),
+    );
+    this._el.dockResize.addEventListener("keydown", (event) =>
+      this._onDockResizeKey(event),
+    );
   }
 
   _reset() {
@@ -663,7 +956,10 @@ export class ChatAIWidget extends HTMLElement {
     this._el.input.value = "";
     this._el.messages.replaceChildren();
     this._el.status.textContent = "";
-    this._el.widget.style.setProperty("--chat-height", this._config.height);
+    this._el.widget.style.setProperty(
+      "--chat-height",
+      this._dockHeightPx ? `${this._dockHeightPx}px` : this._config.height,
+    );
     this._autosize();
     this._applyLayoutMode();
   }
@@ -676,7 +972,207 @@ export class ChatAIWidget extends HTMLElement {
 
     this._el.launcher.hidden = !popup;
     this._el.widget.hidden = popup && !this._popupOpen;
+    if (dock) {
+      this._restoreDockState();
+      this._applyDockChrome();
+    } else {
+      this._el.shell.classList.remove("collapsed");
+      this._el.dockToggle.hidden = true;
+      this._el.dockResize.hidden = true;
+    }
     if (popup) this._updateLauncher();
+  }
+
+  _dockStorageKey(kind) {
+    return this.id ? `chat-ai-widget:${this.id}:${kind}` : "";
+  }
+
+  _readDockStorage(kind) {
+    const key = this._dockStorageKey(kind);
+    if (!key) return null;
+    try {
+      return globalThis.sessionStorage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  _writeDockStorage(kind, value) {
+    const key = this._dockStorageKey(kind);
+    if (!key) return;
+    try {
+      if (value === null || value === "") {
+        globalThis.sessionStorage?.removeItem(key);
+      } else {
+        globalThis.sessionStorage?.setItem(key, value);
+      }
+    } catch {
+      // Private mode or a blocked storage partition: keep the in-memory state.
+    }
+  }
+
+  _restoreDockState() {
+    if (this._dockStateLoaded) return;
+    this._dockStateLoaded = true;
+    if (!this.id) return;
+
+    const storedHeight = Number(this._readDockStorage("dock-height"));
+    if (Number.isFinite(storedHeight) && storedHeight > 0) {
+      this._dockHeightPx = clampDockHeight(
+        storedHeight,
+        typeof window === "undefined" ? 900 : window.innerHeight,
+      );
+    }
+    this._dockCollapsed = this._readDockStorage("dock-collapsed") === "1";
+  }
+
+  _applyDockChrome() {
+    const { dock } = resolveWidgetLayout(this._config);
+    const collapsible = dock && this._config.dockCollapsible === true;
+    const resizable = dock && this._config.dockResizable === true;
+    const collapsed = dock && this._dockCollapsed;
+
+    this._el.shell.classList.toggle("collapsed", collapsed);
+    this._el.dockToggle.hidden = !collapsible;
+    if (collapsible) {
+      const label = this._dockCollapsed
+        ? "Expand chat panel"
+        : "Collapse chat panel";
+      this._el.dockToggle.setAttribute(
+        "aria-expanded",
+        String(!this._dockCollapsed),
+      );
+      this._el.dockToggle.setAttribute("aria-label", label);
+      this._el.dockToggle.title = label;
+    }
+
+    this._el.dockResize.hidden = !(resizable && !collapsed);
+    if (this._dockHeightPx) {
+      this._el.widget.style.setProperty(
+        "--chat-height",
+        `${this._dockHeightPx}px`,
+      );
+    }
+
+    if (resizable && !collapsed) {
+      const viewport =
+        typeof window === "undefined" ? 900 : window.innerHeight;
+      const current =
+        this._dockHeightPx ||
+        Math.round(this._el.widget.getBoundingClientRect().height) ||
+        DOCK_MIN_HEIGHT;
+      this._el.dockResize.setAttribute("aria-valuenow", String(current));
+      this._el.dockResize.setAttribute("aria-valuemin", String(DOCK_MIN_HEIGHT));
+      this._el.dockResize.setAttribute(
+        "aria-valuemax",
+        String(clampDockHeight(Number.MAX_SAFE_INTEGER, viewport)),
+      );
+    }
+  }
+
+  _setDockHeight(value, { persist = true } = {}) {
+    const viewport = typeof window === "undefined" ? 900 : window.innerHeight;
+    const height = clampDockHeight(value, viewport);
+    this._dockHeightPx = height;
+    this._el.widget.style.setProperty("--chat-height", `${height}px`);
+    this._el.dockResize.setAttribute("aria-valuenow", String(height));
+    if (persist) this._writeDockStorage("dock-height", String(height));
+  }
+
+  _toggleDockCollapsed() {
+    const { dock } = resolveWidgetLayout(this._config);
+    if (!dock || this._config.dockCollapsible !== true) return;
+
+    this._dockCollapsed = !this._dockCollapsed;
+    this._writeDockStorage(
+      "dock-collapsed",
+      this._dockCollapsed ? "1" : "0",
+    );
+    this._applyDockChrome();
+    if (!this._dockCollapsed) this._el.input.focus();
+  }
+
+  _startDockResize(event) {
+    const { dock } = resolveWidgetLayout(this._config);
+    if (
+      !dock ||
+      this._config.dockResizable !== true ||
+      this._dockCollapsed ||
+      (event.button !== undefined && event.button !== 0)
+    ) {
+      return;
+    }
+
+    const rect = this._el.widget.getBoundingClientRect();
+    this._dockResizeState = {
+      startY: event.clientY,
+      startHeight: rect.height,
+    };
+    this._el.dockResize.setPointerCapture?.(event.pointerId);
+    globalThis.document?.addEventListener(
+      "pointermove",
+      this._dockMoveHandler,
+    );
+    globalThis.document?.addEventListener("pointerup", this._dockEndHandler);
+    globalThis.document?.addEventListener(
+      "pointercancel",
+      this._dockEndHandler,
+    );
+    event.preventDefault();
+  }
+
+  _moveDockResize(event) {
+    if (!this._dockResizeState) return;
+    const delta = this._dockResizeState.startY - event.clientY;
+    this._setDockHeight(this._dockResizeState.startHeight + delta);
+  }
+
+  _endDockResize() {
+    if (!this._dockResizeState) return;
+    this._dockResizeState = null;
+    globalThis.document?.removeEventListener(
+      "pointermove",
+      this._dockMoveHandler,
+    );
+    globalThis.document?.removeEventListener("pointerup", this._dockEndHandler);
+    globalThis.document?.removeEventListener(
+      "pointercancel",
+      this._dockEndHandler,
+    );
+    if (this._dockHeightPx) {
+      this._writeDockStorage("dock-height", String(this._dockHeightPx));
+    }
+  }
+
+  _onDockResizeKey(event) {
+    const { dock } = resolveWidgetLayout(this._config);
+    if (!dock || this._config.dockResizable !== true || this._dockCollapsed) {
+      return;
+    }
+
+    const viewport = typeof window === "undefined" ? 900 : window.innerHeight;
+    const step = event.shiftKey ? 64 : 24;
+    const current =
+      this._dockHeightPx ||
+      Math.round(this._el.widget.getBoundingClientRect().height) ||
+      DOCK_MIN_HEIGHT;
+
+    if (event.key === "ArrowUp") {
+      this._setDockHeight(current + step);
+    } else if (event.key === "ArrowDown") {
+      this._setDockHeight(current - step);
+    } else if (event.key === "Home") {
+      this._dockHeightPx = null;
+      this._el.widget.style.setProperty("--chat-height", this._config.height);
+      this._writeDockStorage("dock-height", "");
+      this._applyDockChrome();
+    } else if (event.key === "End") {
+      this._setDockHeight(viewport);
+    } else {
+      return;
+    }
+
+    event.preventDefault();
   }
 
   _updateLauncher() {
@@ -708,8 +1204,13 @@ export class ChatAIWidget extends HTMLElement {
     item.className = `message ${role}`;
 
     const bubble = document.createElement("div");
-    bubble.className = "bubble";
-    bubble.textContent = text;
+    const isAssistant = role === "assistant";
+    bubble.className = isAssistant ? "bubble markdown" : "bubble";
+    if (isAssistant) {
+      renderMarkdown(bubble, text);
+    } else {
+      bubble.textContent = text;
+    }
 
     item.append(bubble);
     this._el.messages.append(item);
@@ -774,6 +1275,17 @@ export class ChatAIWidget extends HTMLElement {
     this._el.status.textContent = "Thinking…";
 
     let received = "";
+    let lastRenderAt = 0;
+    const renderAssistant = (force = false) => {
+      const now = Date.now();
+      // Re-parsing the whole message on every token is wasteful. Render at most
+      // every ~60 ms while streaming, then force a final render.
+      if (!force && now - lastRenderAt < 60) return;
+      lastRenderAt = now;
+      renderMarkdown(assistant.bubble, received);
+      this._scroll();
+    };
+
     try {
       const client = new ChatAIClient({
         endpoint: this._config.endpoint,
@@ -796,17 +1308,21 @@ export class ChatAIWidget extends HTMLElement {
         signal: controller.signal,
       })) {
         received += token;
-        assistant.bubble.textContent = received;
-        this._scroll();
+        renderAssistant();
       }
 
       if (generation !== this._generation) return;
-      if (!received) assistant.bubble.textContent = "(No response.)";
+      renderAssistant(true);
+      if (!received) {
+        assistant.bubble.textContent = "(No response.)";
+        assistant.bubble.classList.remove("markdown");
+      }
       this._messages.push({ role: "assistant", content: received });
       this._el.status.textContent = "";
     } catch (error) {
       if (generation !== this._generation) return;
       if (received) {
+        renderAssistant(true);
         this._messages.push({ role: "assistant", content: received });
       } else {
         assistant.item.remove();

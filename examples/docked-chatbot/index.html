@@ -98,6 +98,17 @@
           bottom bar reserves the space with a flex column, as this example
           does, rather than hiding the page behind a fixed overlay.
         </p>
+        <p>
+          Collapse the dock with the chevron in the header; the AI disclosure
+          stays visible. Drag the top edge to resize, or focus it and use the
+          arrow keys. Height and collapsed state are stored per element id in
+          <code>sessionStorage</code>, so they survive a reload but stay in this
+          browser tab.
+        </p>
+        <p>
+          Assistant answers render a safe Markdown subset (lists, code, links).
+          Raw HTML from the model is shown as text.
+        </p>
       </div>
     </main>
 

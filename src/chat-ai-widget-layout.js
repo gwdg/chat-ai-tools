@@ -13,3 +13,20 @@ export function resolveWidgetLayout(config = {}) {
   const popup = !dock && config.popup === true;
   return { dock, popup };
 }
+
+export const DOCK_MIN_HEIGHT = 160;
+
+/**
+ * Clamp a requested dock height to a usable range. The upper bound leaves a
+ * sliver of the page visible on large screens and can use the full viewport on
+ * small ones, where the page already reserves the dock with a flex column.
+ */
+export function clampDockHeight(value, viewportHeight = 900) {
+  const numeric = Number(value);
+  const height = Number.isFinite(numeric) ? Math.round(numeric) : DOCK_MIN_HEIGHT;
+  const viewport = Number.isFinite(Number(viewportHeight))
+    ? Math.max(DOCK_MIN_HEIGHT, Math.round(Number(viewportHeight)))
+    : 900;
+  const max = Math.max(DOCK_MIN_HEIGHT, Math.round(viewport * 0.9));
+  return Math.min(Math.max(height, DOCK_MIN_HEIGHT), max);
+}

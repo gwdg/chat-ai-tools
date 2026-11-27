@@ -130,7 +130,10 @@ status code alone.
 - A `token` in browser code is visible to every visitor; use only short-lived,
   per-user tokens for direct mode.
 - Treat model output as untrusted. The widget writes it with `textContent` and
-  must not switch to `innerHTML` for model output.
+  must not switch to `innerHTML` for model output. Assistant Markdown is rendered
+  by building DOM nodes in `src/chat-ai-widget-markdown.js`; raw HTML stays text
+  and links are limited to absolute `http:`/`https:` URLs with
+  `rel="noopener noreferrer"`. User messages stay plain text.
 - Every embedded chatbot must show an AI disclosure above the conversation and
   a **Data privacy** link next to the EU AI-generated badge. The link opens the
   full statement in a dialog inside the widget. Configuring the texts is allowed
@@ -150,9 +153,13 @@ status code alone.
   Data privacy link.
 - In docked mode the panel stays in normal page flow at the bottom; it must not
   become a fixed overlay and must not show the launcher. The AI disclosure, EU
-  badge, and Data privacy link stay visible. `dock` takes precedence over
-  `popup` when both are set. The docked example reserves its space with a flex
-  column whose main area scrolls; do not replace that with a fixed panel.
+  badge, and Data privacy link stay visible. Collapsing may hide the welcome,
+  messages, composer, and status, but must keep the header and AI disclosure
+  visible. `dock` takes precedence over `popup` when both are set. The dock may
+  be resized with the pointer or keyboard; height and collapsed state may use
+  `sessionStorage` per element id, never persistent storage. The docked example
+  reserves its space with a flex column whose main area scrolls; do not replace
+  that with a fixed panel.
 - Keep the system prompt in `secrets/back.json`, not in browser code. The proxy
   must drop client system/developer messages and rebuild the request. Never log
   the system prompt or message content.
@@ -162,10 +169,18 @@ status code alone.
   `::1`). Refuse non-loopback `HOST` values; do not add a `0.0.0.0` option.
 - CORS defaults to localhost/127.0.0.1 origins. `CORS_ORIGIN=*` lets any website
   call the local proxy and must not be used without an explicit reason.
-- Do not log message content, request bodies, or API keys. The proxy logs only
-  method, path, status, and duration.
-- Add authentication, rate limiting, and request-size limits before exposing the
-  proxy on the public internet.
+- Optional client authentication uses a shared Bearer token (`authToken` or
+  `PROXY_AUTH_TOKEN`), compared in constant time. It protects `/models` and
+  `/chat/completions`; `/health` and CORS preflight stay unauthenticated. Never
+  log the token. A browser-held shared token is only a coarse guard, not real
+  user authentication.
+- Rate limiting is opt-in (`rateLimit`/`rateWindowMs`) and per client address.
+  Over-limit requests return `429` with `Retry-After`. Requests over
+  `maxBodyBytes` return `413`, and an upstream timeout returns `504`.
+- Do not log message content, request bodies, tokens, or API keys. The proxy logs
+  only method, path, status, and duration.
+- Real authentication, per-user authorization, and tuned rate limits still belong
+  in front of the proxy before exposing it on the public internet.
 
 ## MCP servers
 
@@ -564,7 +579,8 @@ Keep these names stable unless a breaking change is intentional:
 - Widget configuration keys: `endpoint`, `model`, `systemPrompt`,
   `temperature`, `topP`, `maxTokens`, `token`, `serviceName`, `title`,
   `aiDisclosure`, `privacyLinkLabel`, `privacyDetails`, `aiIconAlt`,
-  `welcome`, `placeholder`, `height`, `popup`, `dock`
+  `welcome`, `placeholder`, `height`, `popup`, `dock`, `dockCollapsible`,
+  `dockResizable`
 - String attributes use kebab-case (`system-prompt`, `service-name`).
   Sampling values (`temperature`, `topP`, `maxTokens`) are for direct mode; the
   included proxy pins them from `back.json`.
@@ -692,6 +708,13 @@ Environment overrides:
 - [ ] The proxy and development server bind to loopback only.
 - [ ] Client `system`/`developer` messages and tool fields are dropped by the
       proxy.
+- [ ] The proxy returns `401` when a configured bearer token is missing, `429`
+      after the configured rate limit, `413` for oversized bodies, and `504` for
+      an upstream timeout; `/health` and `OPTIONS` stay unauthenticated.
+- [ ] Assistant Markdown keeps raw HTML as text, rejects non-http(s) links, and
+      is rendered without `innerHTML`.
+- [ ] The dock can collapse and resize with the keyboard, keeps the AI
+      disclosure visible while collapsed, and persists only in `sessionStorage`.
 - [ ] No secret is present in tracked files.
 - [ ] `mAIld` tests pass with `cd mAIld && make test`, and no AI consent is
       persisted across launches.

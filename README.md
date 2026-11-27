@@ -122,9 +122,19 @@ configured in `secrets/back.json`:
   "maxTokens": 1200,
   "maxMessages": 40,
   "maxInputChars": 30000,
-  "serviceName": "Chat AI Tools"
+  "serviceName": "Chat AI Tools",
+  "authToken": "",
+  "rateLimit": 0,
+  "rateWindowMs": 60000,
+  "maxBodyBytes": 2097152,
+  "upstreamTimeoutMs": 120000
 }
 ```
+
+`authToken` is an optional shared Bearer token for clients. `rateLimit: 0`
+disables rate limiting; a positive number allows that many requests per client
+and `rateWindowMs`. `maxBodyBytes` and `upstreamTimeoutMs` bound request size and
+upstream latency.
 
 ### Backend-enforced request policy
 
@@ -140,6 +150,27 @@ The proxy builds the final chat request itself. It:
 Client-side widget settings are UX defaults only. A user can still edit them in
 the browser, but the proxy ignores them. To change the assistant’s prompt or
 sampling behaviour, edit `secrets/back.json` and restart the proxy.
+
+### Proxy access limits
+
+The example proxy also has opt-in guards for shared or semi-public deployments:
+
+- **Bearer token** (`authToken` / `PROXY_AUTH_TOKEN`): when set, `/models` and
+  `/chat/completions` require `Authorization: Bearer <token>`. `/health` and CORS
+  preflight stay unauthenticated. Compare is constant-time, and the token is
+  never logged.
+- **Rate limit** (`rateLimit`, `rateWindowMs` / `PROXY_RATE_LIMIT`,
+  `PROXY_RATE_WINDOW_MS`): a fixed-window limit per client address. Exceeding it
+  returns `429` with `Retry-After` and `X-RateLimit-*` headers. Set the limit to
+  `0` to disable it.
+- **Request size** (`maxBodyBytes` / `PROXY_MAX_BODY_BYTES`): oversized bodies
+  are answered with `413` instead of being buffered.
+- **Upstream timeout** (`upstreamTimeoutMs` / `PROXY_UPSTREAM_TIMEOUT_MS`): a
+  slow upstream is answered with `504`.
+
+A bearer token in browser code is visible to visitors, so it is only a coarse
+shared-secret guard. Use per-user authentication at a reverse proxy for public
+sites.
 
 ### Using an existing Chat AI back service
 
@@ -196,6 +227,8 @@ The widget provides:
 - optional popup mode with a fixed chat icon that opens and minimizes the panel,
 - optional docked mode that keeps the panel at the bottom of the page layout
   without a floating window or launcher,
+- safe Markdown in assistant answers (paragraphs, lists, code, links) built
+  with DOM nodes and `textContent`,
 - streaming responses,
 - a stop button,
 - a “New chat” button,
@@ -225,6 +258,8 @@ The widget provides:
 | `height` | `32rem` | Widget height |
 | `popup` | `false` | Render as a fixed chat icon that opens/minimizes the widget panel |
 | `dock` | `false` | Keep the panel in the page layout at the bottom instead of floating it. Takes precedence over `popup`. |
+| `dockCollapsible` | `true` | Show a collapse/expand button in docked mode. The AI disclosure stays visible while collapsed. |
+| `dockResizable` | `true` | Show a drag/keyboard resize handle in docked mode. Height is stored per element id in `sessionStorage`. |
 
 String settings can also be passed as kebab-case attributes:
 
@@ -271,9 +306,17 @@ Set `dock: true` with `configure()`, or use the boolean attribute:
 ```
 
 In docked mode the panel stays in normal page flow at the bottom instead of
-floating over the content. There is no launcher and no minimize button: the
-conversation is always visible in its own area. The panel keeps the AI
+floating over the content. There is no launcher. The panel keeps the AI
 disclosure, EU badge, and Data privacy link.
+
+By default the dock has a collapse/expand button and a resize handle. Collapsing
+keeps the header and the AI disclosure visible and hides the conversation and
+composer. Drag the top edge to resize, or focus it and use the arrow keys
+(Home resets to the configured height, End expands). Height and collapsed state
+are stored per element id in `sessionStorage`, so they survive a reload but never
+leave the browser tab. Disable either control with
+`dockCollapsible: false` / `dockResizable: false` or the
+`dock-collapsible="false"` / `dock-resizable="false"` attributes.
 
 `dock` takes precedence over `popup` when both are set. A page that wants a
 persistent bottom bar should reserve the space in its layout, for example with a
@@ -292,10 +335,20 @@ main { flex: 1; min-height: 0; overflow-y: auto; }
 chat-ai-widget { flex: none; width: 100%; }
 ```
 
-The widget caps the dock at `min(--chat-height, 50vh)` so it stays usable on
-short screens. Set `height` to change the preferred size.
+The dock is capped at `85vh`, or `100dvh` on narrow screens, and can grow up to
+90% of the viewport when resized. Set `height` to change the initial size.
 
 See `examples/docked-chatbot/` for a complete page.
+
+## Assistant Markdown
+
+Assistant answers are parsed as a small, safe Markdown subset: paragraphs,
+headings, ordered/unordered lists, fenced and inline code, bold, italic,
+blockquotes, horizontal rules, and links. Raw HTML is shown as text. Links are
+limited to absolute `http:`/`https:` URLs and open with
+`rel="noopener noreferrer"`. The renderer builds DOM nodes and uses
+`textContent`; it never passes model output to `innerHTML`. User messages stay
+plain text.
 
 ## AI-generated content badge
 
@@ -729,6 +782,13 @@ Environment overrides:
   127.0.0.1 browser origins are accepted. `*` allows every website to call the
   local proxy and should not be used.
 - `CONFIG_LOCATION` — proxy config path (default `secrets/back.json`).
+- `PROXY_AUTH_TOKEN` — optional Bearer token required on `/models` and
+  `/chat/completions`.
+- `PROXY_RATE_LIMIT` — requests allowed per client per window (`0` disables).
+- `PROXY_RATE_WINDOW_MS` — rate-limit window in milliseconds (default `60000`).
+- `PROXY_MAX_BODY_BYTES` — maximum request body size (default `2097152`).
+- `PROXY_UPSTREAM_TIMEOUT_MS` — upstream request timeout in milliseconds
+  (default `120000`).
 
 The static server redirects `/` to the example page. It serves the repository
 root, so module imports such as `../../src/chat-ai-widget.js` work without a
@@ -743,8 +803,10 @@ reverse proxy; do not change this proxy to listen on `0.0.0.0`.
 
 Additional production hardening:
 
-- authentication and authorization,
-- rate limiting and request-size limits,
+- real user authentication and authorization at a reverse proxy (the optional
+  shared bearer token is not a substitute),
+- rate limiting and request-size limits tuned for your traffic (built in, but
+  loopback-only by design),
 - logging that never includes message content or secrets.
 
 ## Adding a tool
