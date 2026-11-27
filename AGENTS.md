@@ -354,6 +354,16 @@ Its invariants:
 - **Colleagues comes from CRM membership.** A sender is a colleague only on an
   exact email or full-name match in the CRM contact directory. Mailing-list mail
   is never a colleague, and specific clusters keep precedence.
+- **Category feedback is local.** Wrong-category reports live in the local
+  `category_corrections` table with the predicted and chosen cluster, the
+  prediction source, an optional note, and a bounded copy of the signal text.
+  They are for later rule tuning (`maild --corrections`), never leave the
+  machine, and never rewrite rules at runtime. Choosing a cluster still uses
+  the normal manual override; "not sure" only records the report.
+- **Mark-read stays responsive.** The row leaves the list immediately and only
+  affected widgets are updated; the backup may reuse a cached body (prior flags
+  from the live summary) and the full reconcile is coalesced. The backup and
+  native Thunderbird confirmation still happen before the flag changes.
 - **Untrusted text.** Mail, CRM values, and model output go to plain GTK labels.
   Do not add markup or HTML rendering. Escape closing tags in prompts.
 - **Local state.** The SQLite file is `0600` in a `0700` directory; backup files
