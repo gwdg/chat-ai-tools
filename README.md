@@ -441,11 +441,12 @@ See [tools/crm-mcp/README.md](tools/crm-mcp/README.md) and
 ## mAIld mail assistant
 
 `mAIld/` is a separate GTK4/libadwaita desktop app that uses the Thunderbird and
-CRM MCP servers. It groups unread mail into clusters, summarizes and drafts with
-SAIA after session-only consent, logs real contacts to the CRM, and backs up
-every read/unread, answered/unanswered, and priority change for undo. It never
-sends mail, and every write needs the app's approval plus the MCP server's
-native dialog.
+CRM MCP servers. It groups unread mail from one selected Thunderbird folder into
+clusters, summarizes and drafts with SAIA after session-only consent, logs real
+contacts to the CRM, and backs up every read/unread, answered/unanswered, and
+priority change for undo, including bulk changes where every selected message
+keeps its own backup and confirmation. It never sends mail, and every write
+needs the app's approval plus the MCP server's native dialog.
 
 ```bash
 cd mAIld
@@ -489,6 +490,7 @@ work without a display:
 
 ```bash
 python3 -m maild --check
+python3 -m maild --folders
 python3 -m maild --triage
 python3 -m maild --index
 ```
