@@ -448,15 +448,40 @@ sends mail, and every write needs the app's approval plus the MCP server's
 native dialog.
 
 ```bash
-npm --prefix tools/thunderbird-mcp install && npm --prefix tools/thunderbird-mcp run build
-npm --prefix tools/crm-mcp install && npm --prefix tools/crm-mcp run build
-npm run mcp:thunderbird   # http://127.0.0.1:8765/mcp
-npm run mcp:crm           # http://127.0.0.1:8766/mcp
-
 cd mAIld
+make deps                # Ubuntu 26.04: GTK4, PyGObject, Node.js, npm, zenity
+make build               # builds both MCP servers and compiles mAIld
 cp secrets/saia.example.json secrets/saia.json
 chmod 600 secrets/saia.json
-./bin/maild
+```
+
+Start each MCP server in its own terminal:
+
+```bash
+cd mAIld
+make serve-thunderbird   # http://127.0.0.1:8765/mcp
+```
+
+```bash
+cd mAIld
+make serve-crm           # http://127.0.0.1:8766/mcp
+```
+
+Then launch the app:
+
+```bash
+cd mAIld
+make run
+```
+
+`make setup` runs dependencies, build, tests, and the per-user install in one
+step. From the repository root, the manual npm commands remain available:
+
+```bash
+npm --prefix tools/thunderbird-mcp ci && npm --prefix tools/thunderbird-mcp run build
+npm --prefix tools/crm-mcp ci && npm --prefix tools/crm-mcp run build
+npm run mcp:thunderbird
+npm run mcp:crm
 ```
 
 The GUI needs GTK 4, libadwaita, and PyGObject. Headless diagnostics and triage
