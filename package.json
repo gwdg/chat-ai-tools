@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "proxy": "node examples/proxy/server.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node scripts/test.mjs",
     "mcp:folder": "node tools/local-folder-mcp/server.mjs --http",
     "mcp:folder:http": "node tools/local-folder-mcp/server.mjs --http",
     "mcp:folder:stdio": "node tools/local-folder-mcp/server.mjs",
