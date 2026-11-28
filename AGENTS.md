@@ -404,6 +404,15 @@ Its invariants:
   a cluster. A persisted `llm_failed` marker makes the next load retry the AI;
   a manual override is never retried. **Mark all read** uses the normal bulk
   path with one backup and one Thunderbird confirmation per message.
+- **Temporary subfolders are a local view, not mailbox folders.** The **Group**
+  menu classifies the unread mail already loaded from the selected folder by
+  sender and topic, by sender, or by topic (`maild/subfolders.py`). The groups
+  live only in memory in `MainWindow._subfolders`, are rebuilt from the fresh
+  summaries on reload, and are dropped on a folder change or **Clear temporary
+  subfolders**. Never create, rename, move, or delete a Thunderbird folder for
+  them, fetch extra mail, or call a model. Only real cluster rows are drop
+  targets. **Mark all read** uses the normal bulk path with one backup and one
+  Thunderbird confirmation per message.
 - **The thread parent owns the read expansion.** A conversation is ordered
   locally oldest first; the earliest message is the thread start. The
   **Conversation** list is a read-only view that opens any message in the
@@ -835,6 +844,8 @@ Environment overrides:
 - [ ] `mAIld` tests pass with `cd mAIld && make test`, and no AI consent is
       persisted across launches.
 - [ ] Every `mAIld` flag change writes a backup first or aborts.
+- [ ] `mAIld` temporary subfolders stay in memory, create no Thunderbird folder,
+      call no model, and mark read through the normal bulk path.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.
