@@ -1,5 +1,13 @@
 # Browser MCP server
 
+## Confirmation policy
+
+Every new application connection is confirmed once per session in a native
+dialog. After the user allows it, that client can use the browser tools for the
+rest of the session; a denied connection is refused. Start the server with
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add a native
+per-tool dialog as an optional stricter mode.
+
 A local MCP server that gives an assistant a headless Chrome browser. It can
 open web pages, read their text and links, list interactive elements, click,
 type, press keys, scroll, wait for content, run JavaScript in the page, take

@@ -165,7 +165,7 @@ async function kdialogYesNo(title, message) {
   }
 }
 
-async function linuxDialog(title, message) {
+async function linuxDialog(title, message, accessLabel = "access to this folder") {
   try {
     const { stdout } = await execFileAsync(
       "zenity",
@@ -208,13 +208,13 @@ async function linuxDialog(title, message) {
   try {
     const allow = await kdialogYesNo(
       title,
-      `${message}\n\nAllow access to this folder?`,
+      `${message}\n\nAllow ${accessLabel}?`,
     );
     if (!allow) return "deny";
 
     const remember = await kdialogYesNo(
       title,
-      `${message}\n\nRemember this folder for the rest of the session?`,
+      `${message}\n\nRemember ${accessLabel} for the rest of the session?`,
     );
     return remember ? "session" : "once";
   } catch (error) {
@@ -228,14 +228,40 @@ async function linuxDialog(title, message) {
   }
 }
 
+function applicationMessageFor({ action, details }) {
+  return [
+    `The AI assistant wants to ${action}.`,
+    details ? `\n${details}` : "",
+    "",
+    "Only allow this if you started the request in Chat AI.",
+  ].join("\n");
+}
+
+async function runFolderDialog(title, message, accessLabel) {
+  if (process.platform === "darwin") return macDialog(title, message);
+  if (process.platform === "win32") return windowsDialog(title, message);
+  return linuxDialog(title, message, accessLabel);
+}
+
 /**
  * Ask the user to allow one local folder access.
  * Returns "session", "once", or "deny".
  */
 export async function confirmFolderAccess({ title, action, path, root }) {
   const message = messageFor({ action, path, root });
+  return runFolderDialog(title, message);
+}
 
-  if (process.platform === "darwin") return macDialog(title, message);
-  if (process.platform === "win32") return windowsDialog(title, message);
-  return linuxDialog(title, message);
+/**
+ * Ask the user to allow a new MCP application to connect. This is asked for
+ * every new session, regardless of the confirmation policy.
+ * Returns "session", "once", or "deny".
+ */
+export async function confirmApplication({
+  title = "New application connection",
+  action = "connect to the local folder server",
+  details = "",
+} = {}) {
+  const message = applicationMessageFor({ action, details });
+  return runFolderDialog(title, message, "this application to connect");
 }

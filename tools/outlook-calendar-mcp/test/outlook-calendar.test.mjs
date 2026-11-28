@@ -1047,6 +1047,7 @@ test("refuses writes in read-only mode without asking or calling Exchange", asyn
   const mock = await startMockEws();
   let prompts = 0;
   const approvals = new ActionApprovals({
+    askConfirmation: true,
     dialog: async () => {
       prompts += 1;
       return "session";
@@ -1088,6 +1089,7 @@ test("denial stops before any Exchange request", async () => {
   const mock = await startMockEws();
   const config = configFor(mock.ewsUrl);
   const approvals = new ActionApprovals({
+    askConfirmation: true,
     dialog: async () => "deny",
   });
   const server = createOutlookCalendarServer({
@@ -1123,6 +1125,7 @@ test("allow once is not remembered, allow for session is", async () => {
   const prompts = [];
   let choice = "once";
   const approvals = new ActionApprovals({
+    askConfirmation: true,
     dialog: async ({ action }) => {
       prompts.push(action);
       return choice;
@@ -1141,7 +1144,7 @@ test("allow once is not remembered, allow for session is", async () => {
 
   await assert.rejects(
     () =>
-      new ActionApprovals({ dialog: async () => "deny" }).require(
+      new ActionApprovals({ askConfirmation: true, dialog: async () => "deny" }).require(
         "key",
         "create",
         "details",

@@ -38,6 +38,7 @@ async function withServer(
     profile: profileRoot,
     readOnly: true,
     confirmAction: async () => "session",
+    askConfirmation: true,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);

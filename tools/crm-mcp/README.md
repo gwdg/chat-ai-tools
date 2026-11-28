@@ -1,12 +1,22 @@
 # crm-mcp
 
+## Confirmation policy
+
+Every new application connection is confirmed once per session in a native
+dialog. After the user allows it, that client can use the CRM tools for the rest
+of the session; a denied connection is refused. Writes are still recorded in the
+audit log. Start the server with `--ask-confirmation` or
+`CHAT_AI_TOOLS_CONFIRMATION=true` to add the native per-write dialog as an
+optional stricter mode.
+
 A local-first CRM [Model Context Protocol](https://modelcontextprotocol.io)
 server backed by one SQLite database. It exposes intent-level tools for
 contacts, companies, deals, activities, tasks, tags, and pipeline reporting. The
 model never gets SQL access.
 
-Every write opens a native confirmation dialog and is recorded in an immutable
-audit log with the actor, confirmation mode, and before/after values.
+Every write is recorded in an immutable audit log with the actor, confirmation
+mode, and before/after values. Native confirmation is opt-in through
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true`.
 
 ## Requirements
 
@@ -51,7 +61,8 @@ node dist/index.js --db ~/crm/crm.db
 ```
 
 Stdio has no transport authentication. Any local process that can start the
-server can call its tools. Every write still asks for native confirmation.
+server can call its tools. Every new connection asks for confirmation; write
+confirmation follows the confirmation policy.
 
 ### Local HTTP endpoint
 
@@ -179,7 +190,7 @@ The tool result contains only the relative filename, never a full path:
 }
 ```
 
-Every write asks for native confirmation, uses file mode `0600`, and records the
+Writing a report uses file mode `0600`, follows the confirmation policy, and records the
 action in the audit log. The audit entry stores the filename only, not the full
 path.
 

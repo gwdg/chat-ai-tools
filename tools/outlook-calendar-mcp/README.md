@@ -1,14 +1,23 @@
 # outlook-calendar-mcp
 
+## Confirmation policy
+
+Every new application connection is confirmed once per session in a native
+dialog. After the user allows it, that client can create meetings and respond to
+invitations for the rest of the session; a denied connection is refused. Start
+the server with `--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add
+the native per-change dialog as an optional stricter mode.
+
 A local [Model Context Protocol](https://modelcontextprotocol.io) server for
 **Outlook/Exchange on-premise calendars** over Exchange Web Services (EWS). It
 can list calendars and events, read event details, look up free/busy for several
 people and suggest common meeting slots, create meetings with invited
 attendees, and accept/decline/tentatively accept meeting invitations.
 
-Reads are free. Every change opens a native confirmation dialog with **Allow
-once**, **Allow for session**, and **Deny**, like the other local MCP servers.
-Session approvals are kept in memory until the server stops.
+Reads are free. Change confirmation is opt-in through `--ask-confirmation` or
+`CHAT_AI_TOOLS_CONFIRMATION=true`; when enabled the native dialog offers **Allow
+once**, **Allow for session**, and **Deny**. Every new application connection
+always asks first. Session approvals are kept in memory until the server stops.
 
 ## Quick start with `make`
 

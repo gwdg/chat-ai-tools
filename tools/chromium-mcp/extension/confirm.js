@@ -44,6 +44,21 @@ async function load() {
     title.textContent = details.title || "(untitled)";
     origin.textContent = details.origin || "";
     url.textContent = details.url || "";
+    if (details.kind === "application") {
+      document.getElementById("heading").textContent =
+        "Allow this application to connect?";
+      document.getElementById("details").hidden = true;
+      document.getElementById("warning").textContent =
+        "Only allow this if you started the request in Chat AI. The assistant can control your browser while connected.";
+      buttons.session.hidden = true;
+    } else {
+      document.getElementById("heading").textContent =
+        "Allow access to this tab?";
+      document.getElementById("details").hidden = false;
+      document.getElementById("warning").textContent =
+        "Only allow this if you started the request in Chat AI. The assistant can read and interact with this tab while access is granted.";
+      buttons.session.hidden = false;
+    }
     loaded = true;
   } catch (caught) {
     showError(

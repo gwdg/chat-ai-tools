@@ -6,8 +6,9 @@ Guidance for agents working in `crm-mcp`.
 
 A local-first CRM MCP server backed by one SQLite file. It exposes
 intent-level tools for contacts, companies, deals, activities, tasks, tags, and
-pipeline reporting. There is no raw SQL tool. Every write asks for native
-confirmation and is recorded in `audit_log`.
+pipeline reporting. There is no raw SQL tool. Every new application
+connection is confirmed once per session; after approval the client can use the
+tools, and every write is recorded in `audit_log`.
 
 ## Commands
 
@@ -48,7 +49,8 @@ real native dialog in CI.
   strong reason.
 - Use parameterized SQL only. Never interpolate user values into SQL.
 - Every write is wrapped in `withTransaction` and writes an audit row. A denied
-  confirmation must change nothing.
+  confirmation must change nothing. Without `--ask-confirmation`, writes are
+  auto-approved but still audited.
 - Confirmation keys are scoped by action and entity where applicable. Session
   approvals live only in memory.
 - IDs are UUIDv7 text. Timestamps are UTC ISO-8601. Money is integer

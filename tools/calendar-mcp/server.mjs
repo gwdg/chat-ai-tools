@@ -11,9 +11,33 @@ import { fileURLToPath } from "node:url";
 import { ActionApprovals } from "./approvals.mjs";
 import { createCalDavClient } from "./caldav.mjs";
 import { loadConfig } from "./config.mjs";
+import { confirmApplication } from "./dialog.mjs";
 
 export const SERVER_INFO = { name: "calendar-mcp", version: "0.1.0" };
 export const PROTOCOL_VERSION = "2025-06-18";
+export const CONFIRMATION_ENV = "CHAT_AI_TOOLS_CONFIRMATION";
+
+export function askConfirmationEnabled(flag = false) {
+  const value = process.env[CONFIRMATION_ENV];
+  return (
+    flag === true ||
+    value === "1" ||
+    String(value || "").toLowerCase() === "true"
+  );
+}
+
+function clientDetails(params = {}) {
+  const client = params?.clientInfo || {};
+  const lines = [];
+  if (client.name) lines.push(`Application: ${client.name}`);
+  if (client.version) lines.push(`Version: ${client.version}`);
+  lines.push(
+    `Transport: ${
+      process.env.CALENDAR_MCP_TRANSPORT === "http" ? "http" : "stdio"
+    }`,
+  );
+  return lines.join("\n");
+}
 
 const MAX_HTTP_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"];
@@ -181,12 +205,16 @@ function attendeeSummary(attendees) {
 
 export function createCalendarServer({
   client,
-  approvals = new ActionApprovals(),
+  approvals,
+  askConfirmation = false,
+  confirmApplication: confirmNewApplication,
   config,
 } = {}) {
   if (!client || typeof client.listCalendars !== "function") {
     throw new Error("createCalendarServer needs a calendar client");
   }
+  const actionApprovals =
+    approvals || new ActionApprovals({ askConfirmation });
 
   async function callTool(name, args) {
     if (!TOOL_NAMES.has(name)) return errorResult(`Unknown tool: ${name}`);
@@ -222,7 +250,7 @@ export function createCalendarServer({
         const summary = requireString(args.summary, "summary");
         const start = requireString(args.start, "start");
         const end = requireString(args.end, "end");
-        await approvals.require(
+        await actionApprovals.require(
           "create_event",
           "create a calendar meeting",
           fieldLines({
@@ -256,7 +284,7 @@ export function createCalendarServer({
           throw new Error("response must be accepted, declined, or tentative.");
         }
         const event = await client.getEvent(eventId);
-        await approvals.require(
+        await actionApprovals.require(
           "respond_to_event",
           "respond to a calendar invitation",
           fieldLines({
@@ -282,14 +310,28 @@ export function createCalendarServer({
   return {
     async handle(method, params = {}) {
       switch (method) {
-        case "initialize":
+        case "initialize": {
+          if (confirmNewApplication) {
+            const choice = await confirmNewApplication({
+              action: "connect to the CalDAV calendar server",
+              details: clientDetails(params),
+            });
+            if (choice === "deny") {
+              const error = new Error(
+                "The user denied the new application connection.",
+              );
+              error.code = -32000;
+              throw error;
+            }
+          }
           return {
             protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "CalDAV calendar access. Reading calendars and events is free. Creating meetings and responding to invitations requires native confirmation: Allow once, Allow for session, or Deny. Times are stored in UTC; date-only events are all-day and their end date is exclusive. The CalDAV server sends invitations through its scheduling support.",
+              "CalDAV calendar access. Reading calendars and events is free. Creating meetings and responding to invitations follows the ask-confirmation policy. Every new application connection is confirmed separately. Times are stored in UTC; date-only events are all-day and their end date is exclusive. The CalDAV server sends invitations through its scheduling support.",
           };
+        }
         case "ping":
           return {};
         case "tools/list":
@@ -548,7 +590,15 @@ function mainHttp(configLocation) {
     process.exit(1);
   }
   const client = createCalDavClient(config);
-  const mcp = createCalendarServer({ client, config });
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
+  const mcp = createCalendarServer({
+    client,
+    config,
+    askConfirmation,
+    confirmApplication,
+  });
   const server = createHttpServer({ mcp, token, corsOrigins });
 
   server.on("error", (error) => {
@@ -576,6 +626,11 @@ function mainHttp(configLocation) {
         ? "Authentication: Bearer token required"
         : "Authentication: disabled (set CALENDAR_MCP_TOKEN to require a Bearer token)",
     );
+    console.log(
+      askConfirmation
+        ? "Confirmation: calendar changes ask; every new application connection asks."
+        : "Confirmation: calendar changes are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask. Every new application connection still asks.",
+    );
   });
 
   const shutdown = () => {
@@ -594,7 +649,15 @@ function mainStdio(configLocation) {
     process.exit(1);
   }
   const client = createCalDavClient(config);
-  const mcp = createCalendarServer({ client, config });
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
+  const mcp = createCalendarServer({
+    client,
+    config,
+    askConfirmation,
+    confirmApplication,
+  });
 
   process.stdin.setEncoding("utf8");
   let buffer = "";
@@ -665,7 +728,11 @@ function mainStdio(configLocation) {
   }
 
   console.error(
-    `calendar-mcp ready (stdio). Config: ${config.configPath}. Changes require native confirmation.`,
+    `calendar-mcp ready (stdio). Config: ${config.configPath}. ${
+      askConfirmation
+        ? "Changes require native confirmation."
+        : "Changes are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask."
+    } Every new application connection asks.`,
   );
 }
 

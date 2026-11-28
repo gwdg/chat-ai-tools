@@ -1,9 +1,19 @@
 # Chromium MCP browser control
 
+## Confirmation policy
+
+Every new application connection is confirmed once in the extension. After the
+user allows it, that client can control tabs for the rest of the session; a
+denied connection is refused. By default tab consent is disabled. Start the
+relay with `--ask-confirmation` or set
+`CHAT_AI_TOOLS_CONFIRMATION=true` to add the per-tab Allow once / Allow for
+session / Deny window as an optional stricter mode.
+
 A Chromium extension plus a local MCP relay that lets Chat AI control the
-browser you are already using. The extension shows a confirmation window for
-every tab it is asked to access. You can allow once, allow for the rest of the
-browser session, or deny.
+browser you are already using. Every new application connection is confirmed
+in the extension. With `--ask-confirmation`, the extension also shows a
+confirmation window for every tab it is asked to access; you can allow once,
+allow for the rest of the browser session, or deny.
 
 ```
 MCP client (Chat AI) -- HTTP /mcp --> chromium-mcp relay
@@ -115,7 +125,8 @@ local HTTP MCP endpoint as mixed content.
 
 ## Confirmation model
 
-Every tool that reads or controls a tab asks the user first. The confirmation
+Every tool that reads or controls a tab asks the user first when confirmation
+is enabled. The confirmation
 window shows the purpose, tab title, site origin, and URL, with three choices:
 
 - **Allow once** — applies only to the current request.

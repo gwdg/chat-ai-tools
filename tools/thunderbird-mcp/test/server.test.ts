@@ -21,7 +21,7 @@ async function connect(
   readOnly = false,
   confirmAction = async () => "session" as const,
 ): Promise<TestConnection> {
-  const server = createServer({ profile, readOnly, confirmAction });
+  const server = createServer({ profile, readOnly, confirmAction, askConfirmation: true });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "thunderbird-mcp-tests", version: "1.0.0" });

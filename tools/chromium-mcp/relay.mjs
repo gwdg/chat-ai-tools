@@ -428,6 +428,7 @@ export function createRelay({
   extensionToken = "",
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
   suppressConsent = false,
+  autoApprove = true,
   observe = false,
   observeDelayMs = 900,
   logger = () => {},
@@ -436,6 +437,7 @@ export function createRelay({
   const pending = new Map();
   const modes = {
     suppressConsent: suppressConsent === true,
+    autoApprove: autoApprove === true,
     observe: observe === true,
     observeDelayMs: Math.min(
       Math.max(Math.trunc(Number(observeDelayMs) || 900), 100),
@@ -722,7 +724,9 @@ async function callTool(relay, name, args) {
         );
       }
       const modes = [];
-      if (status.modes?.suppressConsent) {
+      if (status.modes?.autoApprove) {
+        modes.push("tab consent disabled");
+      } else if (status.modes?.suppressConsent) {
         modes.push("consent suppressed for assistant-opened tabs");
       }
       if (status.modes?.observe) {
@@ -936,7 +940,7 @@ async function callTool(relay, name, args) {
   }
 }
 
-export function createMcpHandler(relay) {
+export function createMcpHandler(relay, { confirmApplication } = {}) {
   if (!relay || typeof relay.call !== "function") {
     throw new Error("createMcpHandler needs a relay");
   }
@@ -944,14 +948,36 @@ export function createMcpHandler(relay) {
   return {
     async handle(method, params = {}) {
       switch (method) {
-        case "initialize":
+        case "initialize": {
+          if (confirmApplication) {
+            const client = params?.clientInfo || {};
+            const details = [
+              client.name ? `Application: ${client.name}` : "",
+              client.version ? `Version: ${client.version}` : "",
+              "Transport: chromium extension",
+            ]
+              .filter(Boolean)
+              .join("\n");
+            const choice = await confirmApplication({
+              action: "connect to the Chromium browser server",
+              details,
+            });
+            if (choice === "deny") {
+              const error = new Error(
+                "The user denied the new application connection.",
+              );
+              error.code = -32000;
+              throw error;
+            }
+          }
           return {
             protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "Controls the user's Chromium browser through the companion extension. The extension must be loaded and connected. Every tab access opens a confirmation window where the user chooses Allow once, Allow for session, or Deny. Use browser_tabs to discover tab ids; unapproved tabs hide their title and URL.",
+              "Controls the user's Chromium browser through the companion extension. The extension must be loaded and connected. Tool runs follow the ask-confirmation policy; every new application connection is confirmed separately. Use browser_tabs to discover tab ids.",
           };
+        }
         case "ping":
           return {};
         case "tools/list":
@@ -1242,11 +1268,27 @@ function mainHttp(options) {
     extensionToken,
     commandTimeoutMs,
     suppressConsent: options.suppressConsent,
+    autoApprove: !options.askConfirmation,
     observe: options.observe,
     observeDelayMs: options.observeDelayMs,
     logger: console.error,
   });
-  const mcp = createMcpHandler(relay);
+  const mcp = createMcpHandler(relay, {
+    confirmApplication: async (request) => {
+      if (!relay.status().connected) {
+        throw new Error(
+          "Open the Chromium extension and connect it to the relay to confirm a new application.",
+        );
+      }
+      const result = await relay.call("app.confirm", {
+        purpose: request.action,
+        title: request.details,
+        url: "",
+        origin: "",
+      });
+      return result.choice === "deny" ? "deny" : "once";
+    },
+  });
   const server = createHttpServer({ relay, mcp, token, corsOrigins });
 
   server.on("error", (error) => {
@@ -1284,10 +1326,12 @@ function mainHttp(options) {
     );
     console.log(
       `Consent: ${
-        options.suppressConsent
-          ? "suppressed for tabs opened by the assistant; existing tabs still ask"
-          : "required for every tab access"
-      }`,
+        options.askConfirmation
+          ? options.suppressConsent
+            ? "required, except for tabs opened by the assistant"
+            : "required for every tab access"
+          : "not required; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask"
+      }. Every new application connection asks.`,
     );
     console.log(
       `Observer mode: ${
@@ -1324,11 +1368,27 @@ function mainStdio(options) {
     extensionToken,
     commandTimeoutMs,
     suppressConsent: options.suppressConsent,
+    autoApprove: !options.askConfirmation,
     observe: options.observe,
     observeDelayMs: options.observeDelayMs,
     logger: console.error,
   });
-  const mcp = createMcpHandler(relay);
+  const mcp = createMcpHandler(relay, {
+    confirmApplication: async (request) => {
+      if (!relay.status().connected) {
+        throw new Error(
+          "Open the Chromium extension and connect it to the relay to confirm a new application.",
+        );
+      }
+      const result = await relay.call("app.confirm", {
+        purpose: request.action,
+        title: request.details,
+        url: "",
+        origin: "",
+      });
+      return result.choice === "deny" ? "deny" : "once";
+    },
+  });
   const server = createExtensionServer({ relay });
 
   server.on("error", (error) => {
@@ -1346,10 +1406,12 @@ function mainStdio(options) {
     console.error("chromium-mcp ready (stdio). Extension must be connected.");
     console.error(
       `Consent: ${
-        options.suppressConsent
-          ? "suppressed for assistant-opened tabs; existing tabs still ask"
-          : "required for every tab access"
-      }`,
+        options.askConfirmation
+          ? options.suppressConsent
+            ? "required, except for tabs opened by the assistant"
+            : "required for every tab access"
+          : "not required; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask"
+      }. Every new application connection asks.`,
     );
     console.error(
       `Observer mode: ${
@@ -1458,6 +1520,7 @@ export function parseCliOptions(argv) {
       argv.includes("--http") ||
       process.env.MCP_CHROMIUM_TRANSPORT === "http",
     suppressConsent: envFlag(process.env.MCP_CHROMIUM_SUPPRESS_CONSENT),
+    askConfirmation: envFlag(process.env.CHAT_AI_TOOLS_CONFIRMATION),
     observe: envFlag(process.env.MCP_CHROMIUM_OBSERVE),
     observeDelayMs:
       Number(process.env.MCP_CHROMIUM_OBSERVE_DELAY_MS) || 900,
@@ -1469,6 +1532,8 @@ export function parseCliOptions(argv) {
       options.http = true;
     } else if (arg === "--suppress-consent") {
       options.suppressConsent = true;
+    } else if (arg === "--ask-confirmation") {
+      options.askConfirmation = true;
     } else if (arg === "--observe") {
       options.observe = true;
     } else if (arg === "--observe-delay" && argv[index + 1]) {
@@ -1480,9 +1545,12 @@ export function parseCliOptions(argv) {
       options.observe = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: relay.mjs [--http] [--suppress-consent] [--observe] [--observe-delay MS]",
+        "Usage: relay.mjs [--http] [--ask-confirmation] [--suppress-consent] [--observe] [--observe-delay MS]",
       );
       console.log("");
+      console.log(
+        "--ask-confirmation  Ask before each tab access and before a new application connects.",
+      );
       console.log(
         "--suppress-consent  Skip confirmations for tabs opened by the assistant; existing tabs still ask.",
       );

@@ -19,7 +19,12 @@ async function withServer(run) {
     calls.push(request);
     return "session";
   };
-  const folderServer = createFolderServer({ dialog, cwd: root });
+  const folderServer = createFolderServer({
+    dialog,
+    askConfirmation: true,
+    confirmApplication: async () => "once",
+    cwd: root,
+  });
   const server = createHttpServer({ folderServer, corsOrigins: [] });
 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

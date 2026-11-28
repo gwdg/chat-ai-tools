@@ -64,6 +64,7 @@ export interface ServerOptions {
   readOnly?: boolean;
   debug?: boolean;
   confirmAction?: ConfirmationDialog;
+  askConfirmation?: boolean;
 }
 
 const SERVER_NAME = "thunderbird-mcp";
@@ -613,7 +614,10 @@ export function createServer(options: ServerOptions = {}): McpServer {
     },
   );
 
-  const approvals = new ActionApprovals(options.confirmAction);
+  const approvals = new ActionApprovals(
+    options.confirmAction,
+    options.askConfirmation === true,
+  );
 
   function mailboxAccessDetails(context: ProfileContext, folder: FolderInfo): string {
     const account = context.accounts.find(

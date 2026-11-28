@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 
 import { DEFAULT_MCP_PASSWORD } from "./auth.js";
+import { confirmAction } from "./dialog.js";
 import { promptPassword } from "./passwordPrompt.js";
 import { debugLog, setDebugEnabled } from "./logging.js";
 import { createServer, type ServerOptions } from "./server.js";
@@ -26,6 +27,39 @@ interface CliOptions extends ServerOptions {
 
 function envFlag(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true";
+}
+
+export function askConfirmationEnabled(flag: boolean): boolean {
+  return flag || envFlag(process.env.CHAT_AI_TOOLS_CONFIRMATION);
+}
+
+function clientDetails(body: unknown, transport: TransportMode): string {
+  const params =
+    body && typeof body === "object"
+      ? (body as { params?: { clientInfo?: Record<string, unknown> } }).params
+      : undefined;
+  const client = params?.clientInfo || {};
+  const lines: string[] = [];
+  if (typeof client.name === "string" && client.name) {
+    lines.push(`Application: ${client.name}`);
+  }
+  if (typeof client.version === "string" && client.version) {
+    lines.push(`Version: ${client.version}`);
+  }
+  lines.push(`Transport: ${transport}`);
+  return lines.join("\n");
+}
+
+async function confirmNewApplication(
+  body: unknown,
+  transport: TransportMode,
+): Promise<boolean> {
+  const choice = await confirmAction({
+    title: "New application connection",
+    action: "allow a new application to connect to the Thunderbird server",
+    details: clientDetails(body, transport),
+  });
+  return choice !== "deny";
 }
 
 function usage(): string {
@@ -47,6 +81,7 @@ Options:
   --password [password] HTTP bearer password (default: Zinnober, or THUNDERBIRD_MCP_PASSWORD).
                         Without a value, a native password prompt opens.
   --ask-password        Open a native password prompt at startup
+  --ask-confirmation    Ask before mail access, changes, and new application connections
   --token <token>       HTTP Bearer token (default: HTTP bearer password, or THUNDERBIRD_MCP_TOKEN)
   --cors-origin <list>  Comma-separated allowed browser origins; supports * and *.domain
                         wildcards (default: localhost/127.0.0.1 and *.chat-ai.academiccloud.de)
@@ -83,6 +118,7 @@ function parseOptions(argv: string[]): CliOptions | null {
     token: process.env.THUNDERBIRD_MCP_TOKEN,
     password: process.env.THUNDERBIRD_MCP_PASSWORD || DEFAULT_MCP_PASSWORD,
     askPassword: false,
+    askConfirmation: envFlag(process.env.CHAT_AI_TOOLS_CONFIRMATION),
     corsOrigin: process.env.THUNDERBIRD_MCP_CORS_ORIGIN,
   };
 
@@ -144,6 +180,11 @@ function parseOptions(argv: string[]): CliOptions | null {
     }
     if (arg === "--ask-password") {
       options.askPassword = true;
+      index += 1;
+      continue;
+    }
+    if (arg === "--ask-confirmation") {
+      options.askConfirmation = true;
       index += 1;
       continue;
     }
@@ -288,6 +329,9 @@ function applyCors(
 }
 
 async function runStdio(options: CliOptions): Promise<void> {
+  if (!(await confirmNewApplication({}, "stdio"))) {
+    throw new Error("The user denied the new application connection.");
+  }
   const server: McpServer = createServer({ ...options });
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -415,6 +459,28 @@ async function runHttp(options: CliOptions): Promise<void> {
     }
     if (!isInitializeRequest(body)) {
       sendJson(response, 400, { error: "Bad Request: initialization required" });
+      return;
+    }
+
+    let allowed = false;
+    try {
+      allowed = await confirmNewApplication(body, "http");
+    } catch (error) {
+      sendJson(response, 500, {
+        error: "Could not confirm the new application connection",
+        detail: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (!allowed) {
+      sendJson(response, 403, {
+        jsonrpc: "2.0",
+        id: (body as { id?: string | number })?.id ?? null,
+        error: {
+          code: -32000,
+          message: "The user denied the new application connection.",
+        },
+      });
       return;
     }
 

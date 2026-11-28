@@ -28,6 +28,7 @@ async function connect(
     ...serverOptions,
     store,
     confirmAction,
+    askConfirmation: true,
     actor: "test",
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

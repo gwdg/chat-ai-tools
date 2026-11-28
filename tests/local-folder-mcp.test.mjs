@@ -41,7 +41,7 @@ function dialogReturning(...choices) {
 test("denies access when the dialog says no", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("deny");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     await assert.rejects(
       () => controller.listFolder(root),
@@ -55,7 +55,7 @@ test("denies access when the dialog says no", async () => {
 test("allows once without remembering the folder", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("once");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
     const file = path.join(root, "a.txt");
 
     const first = await controller.readFile(file);
@@ -71,7 +71,7 @@ test("allows once without remembering the folder", async () => {
 test("remembers a granted folder for the session", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("session");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     await controller.readFile(path.join(root, "a.txt"));
     await controller.readFile(path.join(root, "sub", "b.txt"));
@@ -84,7 +84,7 @@ test("remembers a granted folder for the session", async () => {
 test("granting a subfolder does not grant its parent", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("session", "deny");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
     const sub = path.join(root, "sub");
 
     await controller.requestFolderAccess(sub);
@@ -102,7 +102,7 @@ test("granting a subfolder does not grant its parent", async () => {
 test("lists entries with type and size", async () => {
   await withTree(async (root) => {
     const { dialog } = dialogReturning("session");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     const result = await controller.listFolder(root);
     assert.equal(result.path, await fs.realpath(root));
@@ -123,7 +123,7 @@ test("rejects binary files", async () => {
     const bin = path.join(root, "bin.dat");
     await fs.writeFile(bin, Buffer.from([0, 1, 2, 3]));
     const { dialog } = dialogReturning("session");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     await assert.rejects(() => controller.readFile(bin), /Binary file/);
   });
@@ -132,7 +132,7 @@ test("rejects binary files", async () => {
 test("truncates file content to maxChars", async () => {
   await withTree(async (root) => {
     const { dialog } = dialogReturning("session");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     const result = await controller.readFile(path.join(root, "a.txt"), {
       maxChars: 2,
@@ -145,7 +145,7 @@ test("truncates file content to maxChars", async () => {
 test("reports missing paths without opening a dialog", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("session");
-    const controller = new FolderAccessController({ dialog });
+    const controller = new FolderAccessController({ dialog, askConfirmation: true });
 
     await assert.rejects(
       () => controller.readFile(path.join(root, "missing.txt")),
@@ -165,7 +165,12 @@ test("checks path containment without prefix bugs", () => {
 test("serves MCP initialize, tool listing, and tool calls", async () => {
   await withTree(async (root) => {
     const { dialog, calls } = dialogReturning("session");
-    const server = createFolderServer({ dialog, cwd: root });
+    const server = createFolderServer({
+      dialog,
+      askConfirmation: true,
+      confirmApplication: async () => "once",
+      cwd: root,
+    });
 
     const initialized = await server.handle("initialize", {
       protocolVersion: "2025-06-18",
@@ -217,6 +222,8 @@ test("returns MCP errors for unknown methods and denied tools", async () => {
   await withTree(async (root) => {
     const denied = createFolderServer({
       dialog: dialogReturning("deny").dialog,
+      askConfirmation: true,
+      confirmApplication: async () => "once",
       cwd: root,
     });
 
@@ -231,5 +238,65 @@ test("returns MCP errors for unknown methods and denied tools", async () => {
     });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Access denied/);
+  });
+});
+
+test("auto-approves folder access when confirmation is off", async () => {
+  await withTree(async (root) => {
+    const { dialog, calls } = dialogReturning("deny");
+    const controller = new FolderAccessController({ dialog });
+
+    const first = await controller.readFile(path.join(root, "a.txt"));
+    assert.equal(first.content, "hello");
+    assert.equal(calls.length, 0);
+    assert.equal(controller.allowedFolders().length, 1);
+  });
+});
+
+test("confirms a new application once, then serves its tools", async () => {
+  await withTree(async (root) => {
+    const applications = [];
+    const server = createFolderServer({
+      dialog: dialogReturning("session").dialog,
+      askConfirmation: true,
+      confirmApplication: async (request) => {
+        applications.push(request);
+        return "once";
+      },
+      cwd: root,
+    });
+
+    const initialized = await server.handle("initialize", {
+      protocolVersion: "2025-06-18",
+    });
+    assert.equal(initialized.serverInfo.name, SERVER_INFO.name);
+    assert.equal(applications.length, 1);
+
+    const listed = await server.handle("tools/list");
+    assert.equal(listed.tools.length, 4);
+
+    const result = await server.handle("tools/call", {
+      name: "read_file",
+      arguments: { path: "a.txt" },
+    });
+    assert.equal(result.content[0].text, "hello");
+    assert.equal(applications.length, 1);
+  });
+});
+
+test("refuses a new application when the connection is denied", async () => {
+  await withTree(async (root) => {
+    const server = createFolderServer({
+      dialog: dialogReturning("deny").dialog,
+      confirmApplication: async () => "deny",
+      cwd: root,
+    });
+
+    await assert.rejects(
+      () => server.handle("initialize", { protocolVersion: "2025-06-18" }),
+      (error) =>
+        error.code === -32000 &&
+        /denied the new application connection/.test(error.message),
+    );
   });
 });

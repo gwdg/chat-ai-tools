@@ -436,6 +436,7 @@ test("requires confirmation and supports read-only mode", async () => {
 test("approvals honor once, session, and deny", async () => {
   const prompts = [];
   const approvals = new ActionApprovals({
+    askConfirmation: true,
     dialog: async ({ action }) => {
       prompts.push(action);
       return prompts.length === 1 ? "once" : prompts.length === 2 ? "session" : "deny";

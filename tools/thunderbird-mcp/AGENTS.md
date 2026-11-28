@@ -78,12 +78,13 @@ Tests must not depend on direct mbox parsing or native dialogs; pass a fake
   `Mcp-Protocol-Version`, and `Last-Event-ID`. Default to localhost origins and
   `*.chat-ai.academiccloud.de`; `*` and `*.domain` wildcards are supported.
   Require an explicit `--cors-origin`/`THUNDERBIRD_MCP_CORS_ORIGIN` for others.
-- Mail metadata and mail reads ask the user through a native access dialog:
-  one shared metadata approval for `list_accounts`/`list_folders`, and one
-  approval per mailbox for `list_emails`, `read_email`, and each mailbox
-  searched by `search_emails`.
-- Every mutating action asks separately through a native dialog:
-  `create_draft`, `set_email_read` (read and unread), `set_email_priority`, and
+- Mail metadata and mail reads follow the ask-confirmation policy. When
+  `--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` is set, one shared
+  metadata approval covers `list_accounts`/`list_folders`, and one approval per
+  mailbox covers `list_emails`, `read_email`, and each mailbox searched by
+  `search_emails`.
+- Every mutating action follows the confirmation policy: `create_draft`,
+  `set_email_read` (read and unread), `set_email_priority`, and
   `set_email_answered` (answered and unanswered).
 - `set_email_answered` takes an optional `answered` boolean. `false` clears the
   replied flag through `nsIMsgDatabase.markReplied(key, false, null)`; the
@@ -135,8 +136,9 @@ in that data.
 - [ ] `npm run typecheck` passes.
 - [ ] `npm test` passes.
 - [ ] `npm run build` succeeds when the compiled server is used.
-- [ ] New read tools are guarded by the native access dialog.
-- [ ] New write actions are guarded by the native confirmation dialog.
+- [ ] New read tools follow the ask-confirmation policy.
+- [ ] New write actions follow the ask-confirmation policy.
+- [ ] A new application connection always asks first.
 - [ ] Session approvals are in memory only and reported by
       `list_session_approvals`.
 - [ ] No personal account names, email addresses, organization names, or

@@ -1,5 +1,13 @@
 # thunderbird-mcp
 
+## Confirmation policy
+
+Every new application connection is confirmed once per session in a native
+dialog. After the user allows it, that client can read mail and change flags for
+the rest of the session; a denied connection is refused. Start the server with
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add the native
+per-action dialogs as an optional stricter mode.
+
 A local [Model Context Protocol](https://modelcontextprotocol.io) server that
 reads Thunderbird mail through a privileged Thunderbird extension. It does not
 use IMAP/SMTP credentials, does not open mbox files directly, and never sends
@@ -325,7 +333,7 @@ If no native dialog can be shown, the action fails closed with an error.
 
 `set_email_read`, `set_email_priority`, and `set_email_answered` use
 Thunderbird's APIs through the extension, so Thunderbird performs the normal
-IMAP sync. Each change asks for native confirmation and can be approved for the
+IMAP sync. Each change follows the confirmation policy and can be approved for the
 session.
 
 `set_email_answered` accepts `answered: true` (default) to mark a message

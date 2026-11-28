@@ -24,6 +24,7 @@ import {
 export interface ServerOptions {
   store: CrmStore;
   confirmAction?: ConfirmationDialog;
+  askConfirmation?: boolean;
   actor?: string;
   reportDir?: string;
 }
@@ -103,12 +104,15 @@ export function createServer(options: ServerOptions): McpServer {
     ""
   ).trim();
   const defaultReportDir = configuredReportDir || "./reports";
-  const approvals = new ActionApprovals(options.confirmAction);
+  const approvals = new ActionApprovals(
+    options.confirmAction,
+    options.askConfirmation === true,
+  );
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions:
-        "Local-first CRM backed by SQLite. Search and read records freely; every write asks the user for native confirmation and is written to the audit log.",
+        "Local-first CRM backed by SQLite. Search and read records freely; writes follow the ask-confirmation policy and are written to the audit log. Every new application connection is confirmed separately.",
     },
   );
 

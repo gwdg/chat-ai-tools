@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 const TOKEN = "Zinnober";
@@ -96,6 +99,13 @@ async function callTool(
 
 test("HTTP transport enforces Bearer auth and CORS", async (t) => {
   const port = await freePort();
+  const directory = mkdtempSync(path.join(tmpdir(), "thunderbird-mcp-test-"));
+  const binDir = path.join(directory, "bin");
+  const zenity = path.join(binDir, "zenity");
+  mkdirSync(binDir);
+  writeFileSync(zenity, "#!/bin/sh\necho \"Allow once\"\n");
+  chmodSync(zenity, 0o755);
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const child = spawn(
     process.execPath,
     [
@@ -110,7 +120,10 @@ test("HTTP transport enforces Bearer auth and CORS", async (t) => {
       "--password",
       "Zinnober",
     ],
-    { stdio: ["ignore", "ignore", "ignore"] },
+    {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+    },
   );
   t.after(async () => {
     if (child.exitCode === null) {

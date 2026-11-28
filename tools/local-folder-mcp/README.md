@@ -1,9 +1,18 @@
 # Local folder MCP server
 
+## Confirmation policy
+
+Every new application connection is confirmed once per session in a native
+dialog. After the user allows it, that client can use the folder tools for the
+rest of the session; a denied connection is refused. Start the server with
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add the native
+per-folder dialog as an optional stricter mode.
+
 A small, dependency-free MCP server that gives an AI client **read-only** access
-to local folders. Every new folder must be approved by the user in a native
-confirmation dialog. Approved folders are remembered only for the lifetime of
-the server process.
+to local folders. After the connection is approved, folder access is granted for
+the session. Native per-folder confirmation is an optional stricter mode through
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true`. Approved folders are
+remembered only for the lifetime of the server process.
 
 ## Requirements
 

@@ -4,8 +4,16 @@ import { UserError } from "./profile.js";
 
 export class ActionApprovals {
   private readonly approved = new Set<string>();
+  private readonly dialog: ConfirmationDialog;
+  private readonly askConfirmation: boolean;
 
-  constructor(private readonly dialog: ConfirmationDialog = confirmAction) {}
+  constructor(
+    dialog: ConfirmationDialog = confirmAction,
+    askConfirmation = false,
+  ) {
+    this.dialog = dialog;
+    this.askConfirmation = askConfirmation === true;
+  }
 
   async require(
     actionKey: string,
@@ -14,6 +22,7 @@ export class ActionApprovals {
     title?: string,
   ): Promise<void> {
     if (this.approved.has(actionKey)) return;
+    if (!this.askConfirmation) return;
 
     const choice = await this.dialog({ title, action, details });
     if (choice === "session") {

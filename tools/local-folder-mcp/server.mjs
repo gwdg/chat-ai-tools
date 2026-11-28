@@ -8,12 +8,31 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FolderAccessController } from "./access.mjs";
-import { confirmFolderAccess } from "./dialog.mjs";
+import { confirmApplication, confirmFolderAccess } from "./dialog.mjs";
 
 export const SERVER_INFO = { name: "local-folder-mcp", version: "0.1.0" };
 export const PROTOCOL_VERSION = "2025-06-18";
+export const CONFIRMATION_ENV = "CHAT_AI_TOOLS_CONFIRMATION";
 
 const MAX_CHARS = 100_000;
+
+export function askConfirmationEnabled(flag = false) {
+  const value = process.env[CONFIRMATION_ENV];
+  return (
+    flag === true ||
+    value === "1" ||
+    String(value || "").toLowerCase() === "true"
+  );
+}
+
+function clientDetails(params = {}) {
+  const client = params?.clientInfo || {};
+  const lines = [];
+  if (client.name) lines.push(`Application: ${client.name}`);
+  if (client.version) lines.push(`Version: ${client.version}`);
+  lines.push(`Transport: ${process.env.MCP_FOLDER_TRANSPORT === "http" ? "http" : "stdio"}`);
+  return lines.join("\n");
+}
 
 export const TOOLS = [
   {
@@ -310,6 +329,8 @@ export function createHttpServer({ folderServer, corsOrigins } = {}) {
 
 export function createFolderServer({
   dialog = confirmFolderAccess,
+  confirmApplication: confirmNewApplication = confirmApplication,
+  askConfirmation = false,
   fs,
   cwd = process.cwd(),
   maxEntries,
@@ -320,6 +341,7 @@ export function createFolderServer({
     fs,
     maxEntries,
     maxReadBytes,
+    askConfirmation,
   });
 
   const resolvePath = (input) => {
@@ -375,14 +397,26 @@ export function createFolderServer({
     controller,
     async handle(method, params = {}) {
       switch (method) {
-        case "initialize":
+        case "initialize": {
+          const choice = await confirmNewApplication({
+            action: "connect to the local folder server",
+            details: clientDetails(params),
+          });
+          if (choice === "deny") {
+            const error = new Error(
+              "The user denied the new application connection.",
+            );
+            error.code = -32000;
+            throw error;
+          }
           return {
             protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "Local, read-only access to folders the user explicitly allows. Every new folder access opens a native confirmation dialog. Grants are remembered only for this server session.",
+              "Local, read-only access to folders. Per-folder confirmation follows the ask-confirmation policy; every new application connection is confirmed separately.",
           };
+        }
         case "ping":
           return {};
         case "tools/list":
@@ -405,9 +439,13 @@ export function createFolderServer({
 }
 
 function mainStdio() {
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
   const server = createFolderServer({
     maxEntries: Number(process.env.MCP_FOLDER_MAX_ENTRIES) || 1000,
     maxReadBytes: Number(process.env.MCP_FOLDER_MAX_READ_BYTES) || 1_000_000,
+    askConfirmation,
   });
 
   process.stdin.setEncoding("utf8");
@@ -486,14 +524,22 @@ function mainStdio() {
   }
 
   console.error(
-    "local-folder-mcp ready (stdio). Folder access requires a native confirmation dialog.",
+    `local-folder-mcp ready (stdio). ${
+      askConfirmation
+        ? "Folder access requires a native confirmation dialog."
+        : "Folder access is auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask."
+    }`,
   );
 }
 
 function mainHttp() {
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
   const folderServer = createFolderServer({
     maxEntries: Number(process.env.MCP_FOLDER_MAX_ENTRIES) || 1000,
     maxReadBytes: Number(process.env.MCP_FOLDER_MAX_READ_BYTES) || 1_000_000,
+    askConfirmation,
   });
   const corsOrigins = resolveCorsOrigins(
     process.env.MCP_FOLDER_CORS_ORIGIN || "",
@@ -527,6 +573,11 @@ function mainHttp() {
       corsOrigins.length
         ? `CORS origins: ${corsOrigins.join(", ")}`
         : "CORS origins: localhost/127.0.0.1 and *.chat-ai.academiccloud.de",
+    );
+    console.log(
+      askConfirmation
+        ? "Confirmation: folder access asks; every new application connection asks."
+        : "Confirmation: folder access is auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask. Every new application connection still asks.",
     );
   });
 

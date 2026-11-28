@@ -185,6 +185,15 @@ status code alone.
 
 ## MCP servers
 
+All local MCP servers share one security boundary: every new application
+connection is confirmed once per session, through a native dialog, when it
+initializes. If the user allows it, that client may call the server's tools for
+the rest of the session. A denied connection is refused and no tools are
+available. The connection confirmation cannot be disabled. Per-action dialogs
+are an optional stricter mode (`--ask-confirmation` or
+`CHAT_AI_TOOLS_CONFIRMATION=true`), not the default and not part of the shared
+boundary.
+
 `tools/local-folder-mcp/` is an MCP server with stdio and local HTTP transports. Its invariants:
 
 - **Local transports only.** Use stdio for clients that spawn a child process,
@@ -199,15 +208,18 @@ status code alone.
   `MCP_FOLDER_CORS_ORIGIN` overrides only for a specific local origin.
 - **Read-only.** Do not add write, delete, rename, or execute tools without a
   separate design and explicit approval.
-- **Native confirmation for every new folder.** Do not add an auto-allow env,
-  flag, or default. The dialog is the authorization boundary.
+- **Folder access follows the shared connection boundary.** After the client is
+  confirmed at initialize, folder access is granted for the session. Start the
+  server with `--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add
+  the native per-folder dialog as an optional stricter mode. A new application
+  connection always asks first, regardless of this setting.
 - **Session-only grants.** Allowed folders live in process memory and disappear
   on restart. Do not persist them.
 - **Resolve real paths.** Use `realpath`; check containment against granted roots
   with `path.relative` (not a string prefix). Symlinks that escape a granted root
-  must trigger a new confirmation.
-- **Default to deny.** Windows/macOS use Deny as the default button; Linux
-  dialogs default to Deny/No.
+  must trigger a new confirmation when the confirmation policy is enabled.
+- **Default to deny.** When the dialog is shown, Windows/macOS use Deny as the
+  default button; Linux dialogs default to Deny/No.
 - **Show all three options without scrolling.** Keep the message area scrollable
   and the action buttons fixed. Do not shrink the dialog so that "Allow for
   session", "Allow once", or "Deny" fall below the visible area.
@@ -236,6 +248,11 @@ local HTTP transports. Its invariants:
   `MCP_BROWSER_TOKEN` is set, every `/mcp` request must send
   `Authorization: Bearer <token>`; compare in constant time. Keep `/health` and
   CORS preflight (`OPTIONS`) unauthenticated. Never log the token.
+- **Tool access follows the shared connection boundary.** After the client is
+  confirmed at initialize, tool runs are allowed for the session. Start the
+  server with `--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` to add a
+  native per-tool dialog as an optional stricter mode. A new application
+  connection always asks first; a denied connection is refused.
 - **Navigation is http(s) only.** `file:`, `javascript:`, `data:`, and other
   schemes are rejected before Chrome sees them. Keep
   `BROWSER_MCP_ALLOWED_HOSTS` as an optional host allowlist.
@@ -270,21 +287,26 @@ that controls the user's own browser. Its invariants:
 
 - **Local only.** The MCP HTTP endpoint and extension WebSocket bind to
   `127.0.0.1`. Refuse non-loopback `HOST` values.
-- **Confirmation for every tab access.** Every tool that reads or controls a tab
-  must call the extension's tab-access check first. The extension opens a
-  confirmation window with Allow once, Allow for session, and Deny. Do not add
-  a hidden bypass.
-- **Consent suppression is narrow.** `--suppress-consent` /
-  `MCP_CHROMIUM_SUPPRESS_CONSENT=1` may skip confirmation only for tabs the
+- **Tab access follows the shared connection boundary.** After the client is
+  confirmed at initialize, tab access is granted for the session; the relay sends
+  `autoApprove: true` and every tool still goes through the same access path.
+  Start the relay with `--ask-confirmation` or
+  `CHAT_AI_TOOLS_CONFIRMATION=true` to add the per-tab window with Allow once,
+  Allow for session, and Deny as an optional stricter mode. A new application
+  connection always asks first, even when tab confirmation is off.
+- **Consent suppression is narrow.** With `--ask-confirmation`, `--suppress-consent`
+  / `MCP_CHROMIUM_SUPPRESS_CONSENT=1` may skip confirmation only for tabs the
   assistant itself created and tracks as managed. Existing user tabs must keep
   the normal confirmation/session-grant behavior. Never auto-approve a tab just
   because its URL or opener looks familiar.
-- **Session grants are volatile and scoped.** Store them in
-  `chrome.storage.session`, keyed by tab id and origin. Do not write them to
-  disk. Revoke on tab removal and expose a revoke action in the extension popup.
-  A tab that navigates to another origin requires a new confirmation.
-- **Do not leak unapproved tabs.** `browser_tabs` must not return titles or URLs
-  for tabs that are not approved for the session.
+- **Session grants are volatile and scoped.** When confirmation is enabled, store
+  them in `chrome.storage.session`, keyed by tab id and origin. Do not write them
+  to disk. Revoke on tab removal and expose a revoke action in the extension
+  popup. A tab that navigates to another origin requires a new confirmation.
+- **Do not leak unapproved tabs.** When confirmation is enabled, `browser_tabs`
+  must not return titles or URLs for tabs that are not approved for the session.
+  With the default auto-approve mode, the user has already accepted that the
+  assistant can see their tabs.
 - **Extension origin and tokens.** WebSocket upgrades must come from a
   `chrome-extension://` origin unless `MCP_CHROMIUM_EXTENSION_TOKEN` is set and
   the hello token matches. MCP Bearer auth is optional via
@@ -323,10 +345,13 @@ that controls the user's own browser. Its invariants:
 
 - **Local transports only.** HTTP mode binds to loopback and refuses a
   non-loopback `HOST`; stdio keeps stdout for JSON-RPC only.
-- **Native confirmation for every change.** `create_event` and
-  `respond_to_event` must call the confirmation dialog first. Allow once,
-  Allow for session, and Deny are the only choices. Never add a silent write
-  path. Session approvals live in memory and disappear on restart.
+- **Calendar writes follow the shared connection boundary.** After the client is
+  confirmed at initialize, `create_event` and `respond_to_event` are allowed for
+  the session. Start the server with `--ask-confirmation` or
+  `CHAT_AI_TOOLS_CONFIRMATION=true` to add the dialog, where Allow once, Allow
+  for session, and Deny are the only choices, as an optional stricter mode. A
+  new application connection always asks first. Session approvals live in
+  memory and disappear on restart.
 - **Credentials stay server-side.** The CalDAV password comes from
   `secrets/calendar.json` (or `CALENDAR_CONFIG`), is never logged, and is never
   included in tool results, dialogs, or audits.
@@ -354,10 +379,13 @@ server. Its invariants:
   non-loopback `HOST`; stdio keeps stdout for JSON-RPC only.
 - **HTTPS only except loopback.** Refuse an `http` EWS URL outside
   localhost/127.0.0.1. Reject credentials embedded in `ewsUrl`.
-- **Native confirmation for every change.** `create_event` and
-  `respond_to_event` must call the confirmation dialog first. Allow once,
-  Allow for session, and Deny are the only choices. Never add a silent write
-  path. Session approvals live in memory and disappear on restart.
+- **Calendar writes follow the shared connection boundary.** After the client is
+  confirmed at initialize, `create_event` and `respond_to_event` are allowed for
+  the session. Start the server with `--ask-confirmation` or
+  `CHAT_AI_TOOLS_CONFIRMATION=true` to add the dialog, where Allow once, Allow
+  for session, and Deny are the only choices, as an optional stricter mode. A
+  new application connection always asks first. Session approvals live in
+  memory and disappear on restart.
 - **Credentials stay server-side.** The EWS password or access token comes from
   `secrets/outlook-calendar.json` (or `OUTLOOK_CALENDAR_CONFIG`), is never
   logged, and is never included in tool results, dialogs, or audits.
@@ -383,9 +411,12 @@ Its invariants:
 
 - **No send path.** mAIld creates drafts and changes flags; it never sends mail.
   Do not add SMTP or a send tool.
-- **Double approval for writes.** Every write starts with an in-app action and
-  continues through the MCP server's native confirmation dialog. Do not add a
-  silent or auto-approved write path.
+- **Writes keep an in-app approval and an optional MCP confirmation.** Every
+  write starts with an in-app action. The MCP server adds its native
+  confirmation when it is started with `--ask-confirmation` or
+  `CHAT_AI_TOOLS_CONFIRMATION=true`; without it, the CRM and Thunderbird
+  servers apply the write without their own dialog (still audited). Do not add a
+  silent in-app write path.
 - **Session-only AI consent.** Consent lives in `MaildService._consent_granted`
   in memory. Do not persist it in config, SQLite, or secrets. Without consent,
   triage falls back to local rules and summaries/drafts stay disabled.
@@ -507,6 +538,15 @@ Its invariants:
   box, whose Undo writes a backup and asks Thunderbird before marking it unread.
   Never add a silent read or undo path, and never persist the Recently read
   list.
+- **Directly addressed mail is never a plain FYI.** `clusters.addressed_directly`
+  uses `mail.user_email` for an exact **To** match and `mail.user_name` /
+  `mail.user_title` for a greeting that starts the line (`Hello Julian`,
+  `Dear Professor`, `Dear Mr. Kunkel`); common honorifics are accepted before
+  the configured name, and a name that only appears later in the line does not
+  count. `fyi` is upgraded to `needs_reply` and a low priority becomes normal.
+  `mailing_lists`/`low` marketing branches and manual or learned clusters keep
+  precedence. The LLM payload carries `addressed_to_user` and the prompt must
+  not return `fyi` for such mail.
 - **Colleagues comes from CRM membership.** A sender is a colleague only on an
   exact email or full-name match in the CRM contact directory. Mailing-list mail
   is never a colleague, and specific clusters keep precedence. `Needs
@@ -550,6 +590,10 @@ Its invariants:
   in prompts.
 - **Local state.** The SQLite file is `0600` in a `0700` directory; backup files
   are `0600`. Never commit `mAIld/secrets/saia.json`.
+- **MCP is loopback HTTP only.** mAIld reaches Thunderbird, CRM, and calendar
+  through `http://`/`https://` URLs on `127.0.0.1`, `::1`, or `localhost`. It
+  has no stdio transport; `McpServerConfig.validate` rejects a remote host and a
+  non-HTTP URL.
 - **No secrets in logs.** Never log keys, tokens, message bodies, subjects, or
   addresses. The logger writes to stderr only.
 - **One GTK thread.** MCP and LLM work runs in `maild/ui/worker.py`; only
@@ -808,6 +852,10 @@ make -C build/linux               # Chromium extension ZIP (add crx target for C
 
 Environment overrides:
 
+- `CHAT_AI_TOOLS_CONFIRMATION` — `1` or `true` adds the optional per-action
+  native dialogs to the local MCP servers. Each new application connection is
+  confirmed once per session regardless; `--ask-confirmation` enables the same
+  optional mode per server.
 - `PORT` — port for the static server or proxy.
 - `HOST` — loopback bind address. Only `127.0.0.1` and `::1` are accepted.
 - `MCP_FOLDER_HTTP_PORT` — local folder MCP HTTP port (default `3921`).
@@ -879,28 +927,34 @@ Environment overrides:
       visible, and has alt text.
 - [ ] The backend model, system prompt, sampling values, and limits from
       `secrets/back.json` override the client request.
-- [ ] The local folder MCP server remains read-only, asks for every new folder,
-      and either uses stdio or binds its HTTP mode to `127.0.0.1` only.
-- [ ] The browser MCP server accepts only http(s) navigation and either uses
-      stdio or binds its HTTP mode to `127.0.0.1` only.
+- [ ] Every local MCP server confirms each new application connection once per
+      session and refuses it on deny; after approval the client can use the
+      server's tools. Per-action dialogs stay optional.
+- [ ] The local folder MCP server remains read-only, grants folders through the
+      shared connection boundary, and either uses stdio or binds its HTTP mode to
+      `127.0.0.1` only.
+- [ ] The browser MCP server accepts only http(s) navigation, confirms each new
+      application connection, and either uses stdio or binds its HTTP mode to
+      `127.0.0.1` only.
 - [ ] The browser MCP HTTP endpoint requires `Authorization: Bearer` when
       `MCP_BROWSER_TOKEN` is set, and works without a token by default.
-- [ ] The Chromium extension asks for Allow once / Allow for session / Deny on
-      every tab access, hides details of unapproved tabs, and can revoke session
-      grants.
+- [ ] The Chromium extension confirms each new application connection, grants
+      tab access for the session after approval, and can still enable Allow once
+      / Allow for session / Deny per tab with `--ask-confirmation`.
 - [ ] Chromium WebSocket upgrades require a `chrome-extension://` origin (or the
       configured extension token), and only http(s) tabs can be controlled.
-- [ ] `--suppress-consent` skips confirmation only for assistant-created tabs;
-      existing tabs still ask. Observer mode uses a visible in-page cursor and
-      never claims trusted OS input.
+- [ ] With confirmation enabled, `--suppress-consent` skips confirmation only for
+      assistant-created tabs; existing tabs still ask. Observer mode uses a
+      visible in-page cursor and never claims trusted OS input.
 - [ ] `browser_fill_form` fills supported fields with one tab approval and
       rejects file inputs.
-- [ ] The calendar MCP server requires Allow once / Allow for session / Deny for
-      every meeting creation or invitation response, and never logs CalDAV
-      credentials.
-- [ ] The Outlook EWS calendar MCP server requires the same confirmation for
-      every meeting change, refuses non-loopback binds, and never logs or
-      returns EWS credentials or raw XML.
+- [ ] The calendar MCP server confirms each new application connection, allows
+      meetings for the session after approval, and never logs CalDAV credentials.
+      The Allow once / Allow for session / Deny dialog remains available as an
+      optional stricter mode.
+- [ ] The Outlook EWS calendar MCP server follows the same connection boundary,
+      refuses non-loopback binds, and never logs or returns EWS credentials or
+      raw XML.
 - [ ] HTTP mode prints the endpoint in the documented form.
 - [ ] The proxy and development server bind to loopback only.
 - [ ] Client `system`/`developer` messages and tool fields are dropped by the

@@ -319,12 +319,14 @@ test("relays MCP requests to a connected extension", async () => {
 test("parses observer and consent CLI flags", () => {
   const options = parseCliOptions([
     "--http",
+    "--ask-confirmation",
     "--suppress-consent",
     "--observe",
     "--observe-delay",
     "1200",
   ]);
   assert.equal(options.http, true);
+  assert.equal(options.askConfirmation, true);
   assert.equal(options.suppressConsent, true);
   assert.equal(options.observe, true);
   assert.equal(options.observeDelayMs, 1200);
@@ -343,6 +345,7 @@ test("sends relay modes to the connected extension", async () => {
     assert.equal(hello.type, "hello-ok");
     assert.deepEqual(hello.modes, {
       suppressConsent: true,
+      autoApprove: true,
       observe: true,
       observeDelayMs: 1200,
     });

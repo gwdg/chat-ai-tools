@@ -11,11 +11,35 @@ import { fileURLToPath } from "node:url";
 
 import { ActionApprovals } from "./approvals.mjs";
 import { loadConfigForStartup, summarizeConfig } from "./config.mjs";
+import { confirmApplication } from "./dialog.mjs";
 import { createEwsClient } from "./ews.mjs";
 import { passwordFromEnvironment, promptForPassword } from "./password.mjs";
 
 export const SERVER_INFO = { name: "outlook-calendar-mcp", version: "0.2.0" };
 export const PROTOCOL_VERSION = "2025-06-18";
+export const CONFIRMATION_ENV = "CHAT_AI_TOOLS_CONFIRMATION";
+
+export function askConfirmationEnabled(flag = false) {
+  const value = process.env[CONFIRMATION_ENV];
+  return (
+    flag === true ||
+    value === "1" ||
+    String(value || "").toLowerCase() === "true"
+  );
+}
+
+function clientDetails(params = {}) {
+  const client = params?.clientInfo || {};
+  const lines = [];
+  if (client.name) lines.push(`Application: ${client.name}`);
+  if (client.version) lines.push(`Version: ${client.version}`);
+  lines.push(
+    `Transport: ${
+      process.env.OUTLOOK_CALENDAR_TRANSPORT === "http" ? "http" : "stdio"
+    }`,
+  );
+  return lines.join("\n");
+}
 
 const MAX_HTTP_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"];
@@ -452,12 +476,16 @@ function redactSecrets(message, config = {}) {
 
 export function createOutlookCalendarServer({
   client,
-  approvals = new ActionApprovals(),
+  approvals,
+  askConfirmation = false,
+  confirmApplication: confirmNewApplication,
   config = {},
 } = {}) {
   if (!client || typeof client.listCalendars !== "function") {
     throw new Error("createOutlookCalendarServer needs an Outlook calendar client");
   }
+  const actionApprovals =
+    approvals || new ActionApprovals({ askConfirmation });
 
   async function callTool(name, args) {
     if (!TOOL_NAMES.has(name)) return errorResult(`Unknown tool: ${name}`);
@@ -647,7 +675,7 @@ export function createOutlookCalendarServer({
         assertReminder(args.reminder_minutes);
         const body = optionalString(args.body, "body", 50_000);
         const location = optionalString(args.location, "location", 1000);
-        await approvals.require(
+        await actionApprovals.require(
           `create_event:${signature([subject, start, end])}`,
           "create an Outlook calendar meeting",
           fieldLines({
@@ -694,7 +722,7 @@ export function createOutlookCalendarServer({
           throw new Error("response must be accept, tentative, or decline.");
         }
         let changeKey = optionalString(args.change_key, "change_key", 2048);
-        await approvals.require(
+        await actionApprovals.require(
           `respond_to_event:${signature([eventId, response])}`,
           "respond to an Outlook calendar invitation",
           fieldLines({ event_id: eventId, response }),
@@ -722,14 +750,28 @@ export function createOutlookCalendarServer({
   return {
     async handle(method, params = {}) {
       switch (method) {
-        case "initialize":
+        case "initialize": {
+          if (confirmNewApplication) {
+            const choice = await confirmNewApplication({
+              action: "connect to the Outlook calendar server",
+              details: clientDetails(params),
+            });
+            if (choice === "deny") {
+              const error = new Error(
+                "The user denied the new application connection.",
+              );
+              error.code = -32000;
+              throw error;
+            }
+          }
           return {
             protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "Outlook/Exchange calendar access over EWS. Reading calendars, events, and other people's free/busy information is free. Creating meetings and responding to invitations requires native confirmation: Allow once, Allow for session, or Deny. Times are sent to Exchange as UTC. Date-only events are all-day and their end date is exclusive. Invitations are optional and follow the server configuration. find_free_busy suggests common slots during local working hours by default.",
+              "Outlook/Exchange calendar access over EWS. Reading calendars, events, and other people's free/busy information is free. Creating meetings and responding to invitations follows the ask-confirmation policy. Every new application connection is confirmed separately. Times are sent to Exchange as UTC. Date-only events are all-day and their end date is exclusive. Invitations are optional and follow the server configuration. find_free_busy suggests common slots during local working hours by default.",
           };
+        }
         case "ping":
           return {};
         case "tools/list":
@@ -1011,7 +1053,15 @@ async function mainHttp(configLocation) {
 
   const config = await loadConfigOrExit(configLocation);
   const client = createEwsClient(config);
-  const mcp = createOutlookCalendarServer({ client, config });
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
+  const mcp = createOutlookCalendarServer({
+    client,
+    config,
+    askConfirmation,
+    confirmApplication,
+  });
   const server = createHttpServer({ mcp, token, corsOrigins });
 
   server.on("error", (error) => {
@@ -1046,6 +1096,11 @@ async function mainHttp(configLocation) {
         ? "MCP authentication: Bearer token required"
         : "MCP authentication: disabled (set OUTLOOK_CALENDAR_TOKEN to require a Bearer token)",
     );
+    console.log(
+      askConfirmation
+        ? "Confirmation: calendar changes ask; every new application connection asks."
+        : "Confirmation: calendar changes are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask. Every new application connection still asks.",
+    );
   });
 
   const shutdown = () => {
@@ -1058,7 +1113,15 @@ async function mainHttp(configLocation) {
 async function mainStdio(configLocation) {
   const config = await loadConfigOrExit(configLocation);
   const client = createEwsClient(config);
-  const mcp = createOutlookCalendarServer({ client, config });
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
+  const mcp = createOutlookCalendarServer({
+    client,
+    config,
+    askConfirmation,
+    confirmApplication,
+  });
 
   process.stdin.setEncoding("utf8");
   let buffer = "";
@@ -1130,7 +1193,11 @@ async function mainStdio(configLocation) {
 
   const summary = summarizeConfig(config);
   console.error(
-    `outlook-calendar-mcp ready (stdio). Config: ${summary.configPath}. Changes require native confirmation.`,
+    `outlook-calendar-mcp ready (stdio). Config: ${summary.configPath}. ${
+      askConfirmation
+        ? "Changes require native confirmation."
+        : "Changes are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask."
+    } Every new application connection asks.`,
   );
 }
 

@@ -13,6 +13,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 
 import { DEFAULT_MCP_PASSWORD } from "./auth.js";
 import { closeDatabase, openDatabase, resolveDatabasePath } from "./db.js";
+import { confirmAction } from "./dialog.js";
 import { promptPassword } from "./passwordPrompt.js";
 import { debugLog, setDebugEnabled } from "./logging.js";
 import { createServer } from "./server.js";
@@ -27,6 +28,7 @@ interface CliOptions {
   token?: string;
   password: string;
   askPassword: boolean;
+  askConfirmation: boolean;
   corsOrigin?: string;
   dbPath?: string;
   debug: boolean;
@@ -35,6 +37,38 @@ interface CliOptions {
 
 function envFlag(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true";
+}
+
+export function askConfirmationEnabled(flag: boolean): boolean {
+  return flag || envFlag(process.env.CHAT_AI_TOOLS_CONFIRMATION);
+}
+
+function clientDetails(body: unknown, transport: TransportMode): string {
+  const params =
+    body && typeof body === "object"
+      ? (body as { params?: { clientInfo?: Record<string, unknown> } }).params
+      : undefined;
+  const client = params?.clientInfo || {};
+  const lines: string[] = [];
+  if (typeof client.name === "string" && client.name) {
+    lines.push(`Application: ${client.name}`);
+  }
+  if (typeof client.version === "string" && client.version) {
+    lines.push(`Version: ${client.version}`);
+  }
+  lines.push(`Transport: ${transport}`);
+  return lines.join("\n");
+}
+
+async function confirmNewApplication(
+  body: unknown,
+  transport: TransportMode,
+): Promise<boolean> {
+  const choice = await confirmAction({
+    action: "allow a new application to connect to the CRM server",
+    details: clientDetails(body, transport),
+  });
+  return choice !== "deny";
 }
 
 function usage(): string {
@@ -56,6 +90,7 @@ Options:
   --password [password] HTTP bearer password (default: Zinnober, or CRM_MCP_PASSWORD).
                         Without a value, a native password prompt opens.
   --ask-password        Open a native password prompt at startup
+  --ask-confirmation    Ask before each write and before a new application connects
   --token <token>       HTTP Bearer token (default: HTTP bearer password, or CRM_MCP_TOKEN)
   --cors-origin <list>  Comma-separated allowed browser origins; supports * and *.domain
                         wildcards (default: localhost/127.0.0.1 and *.chat-ai.academiccloud.de)
@@ -64,9 +99,12 @@ Options:
 
 Environment:
   CRM_DB_PATH, CRM_ACTOR, CRM_MCP_DEBUG, CRM_MCP_TRANSPORT, CRM_MCP_HOST,
-  CRM_MCP_PORT, CRM_MCP_PASSWORD, CRM_MCP_TOKEN, CRM_MCP_CORS_ORIGIN
+  CRM_MCP_PORT, CRM_MCP_PASSWORD, CRM_MCP_TOKEN, CRM_MCP_CORS_ORIGIN,
+  CHAT_AI_TOOLS_CONFIRMATION
 
-Every write asks for native confirmation and is stored in the audit log.
+Writes are auto-approved by default and stored in the audit log. Set
+--ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask before each write.
+A new application connection always asks first.
 `;
 }
 
@@ -91,6 +129,7 @@ function parseOptions(argv: string[]): CliOptions | null {
     password: process.env.CRM_MCP_PASSWORD || DEFAULT_MCP_PASSWORD,
     token: process.env.CRM_MCP_TOKEN,
     askPassword: false,
+    askConfirmation: envFlag(process.env.CHAT_AI_TOOLS_CONFIRMATION),
     corsOrigin: process.env.CRM_MCP_CORS_ORIGIN,
     dbPath: process.env.CRM_DB_PATH,
     debug: envFlag(process.env.CRM_MCP_DEBUG),
@@ -120,6 +159,11 @@ function parseOptions(argv: string[]): CliOptions | null {
     }
     if (arg === "--ask-password") {
       options.askPassword = true;
+      index += 1;
+      continue;
+    }
+    if (arg === "--ask-confirmation") {
+      options.askConfirmation = true;
       index += 1;
       continue;
     }
@@ -321,9 +365,13 @@ async function runStdio(
   store: CrmStore,
   db: ReturnType<typeof openDatabase>,
 ): Promise<void> {
+  if (!(await confirmNewApplication({}, "stdio"))) {
+    throw new Error("The user denied the new application connection.");
+  }
   const server: McpServer = createServer({
     store,
     actor: options.actor,
+    askConfirmation: options.askConfirmation,
   });
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -461,7 +509,33 @@ async function runHttp(
       return;
     }
 
-    const mcp = createServer({ store, actor: options.actor });
+    let allowed = false;
+    try {
+      allowed = await confirmNewApplication(body, "http");
+    } catch (error) {
+      sendJson(response, 500, {
+        error: "Could not confirm the new application connection",
+        detail: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (!allowed) {
+      sendJson(response, 403, {
+        jsonrpc: "2.0",
+        id: (body as { id?: string | number })?.id ?? null,
+        error: {
+          code: -32000,
+          message: "The user denied the new application connection.",
+        },
+      });
+      return;
+    }
+
+    const mcp = createServer({
+      store,
+      actor: options.actor,
+      askConfirmation: options.askConfirmation,
+    });
     let transport: StreamableHTTPServerTransport;
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),

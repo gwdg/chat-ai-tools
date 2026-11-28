@@ -16,9 +16,33 @@ import {
   createBrowserPool,
   createBrowserSession,
 } from "./browser.mjs";
+import { confirmAction } from "./dialog.mjs";
 
 export const SERVER_INFO = { name: "browser-mcp", version: "0.1.0" };
 export const PROTOCOL_VERSION = "2025-06-18";
+export const CONFIRMATION_ENV = "CHAT_AI_TOOLS_CONFIRMATION";
+
+export function askConfirmationEnabled(flag = false) {
+  const value = process.env[CONFIRMATION_ENV];
+  return (
+    flag === true ||
+    value === "1" ||
+    String(value || "").toLowerCase() === "true"
+  );
+}
+
+function clientDetails(params = {}) {
+  const client = params?.clientInfo || {};
+  const lines = [];
+  if (client.name) lines.push(`Application: ${client.name}`);
+  if (client.version) lines.push(`Version: ${client.version}`);
+  lines.push(
+    `Transport: ${
+      process.env.MCP_BROWSER_TRANSPORT === "http" ? "http" : "stdio"
+    }`,
+  );
+  return lines.join("\n");
+}
 
 const MAX_HTTP_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"];
@@ -499,6 +523,7 @@ function sessionHeader(req) {
 
 export function createSessionManager({
   sessionFactory = () => createBrowserSession(),
+  serverOptions = {},
   idleTimeoutMs = DEFAULT_SESSION_IDLE_MS,
   maxSessions = DEFAULT_MAX_SESSIONS,
 } = {}) {
@@ -541,7 +566,7 @@ export function createSessionManager({
     const entry = {
       id,
       session,
-      server: createBrowserServer({ session }),
+      server: createBrowserServer({ session, ...serverOptions }),
       lastUsed: Date.now(),
       isDefault,
     };
@@ -788,7 +813,12 @@ export function createHttpServer({
   });
 }
 
-export function createBrowserServer({ session } = {}) {
+export function createBrowserServer({
+  session,
+  askConfirmation = false,
+  confirmAction: confirm = confirmAction,
+  confirmApplication: confirmNewApplication,
+} = {}) {
   if (!session || typeof session.call !== "function") {
     throw new Error("createBrowserServer needs a browser session");
   }
@@ -799,6 +829,15 @@ export function createBrowserServer({ session } = {}) {
     }
 
     try {
+      if (askConfirmation) {
+        const choice = await confirm({
+          action: `run the ${name} tool`,
+          details: JSON.stringify(args, null, 2),
+        });
+        if (choice === "deny") {
+          return errorResult("The action was denied by the user.");
+        }
+      }
       return await session.call(name, args);
     } catch (error) {
       return errorResult(error?.message || String(error));
@@ -809,14 +848,28 @@ export function createBrowserServer({ session } = {}) {
     session,
     async handle(method, params = {}) {
       switch (method) {
-        case "initialize":
+        case "initialize": {
+          if (confirmNewApplication) {
+            const choice = await confirmNewApplication({
+              action: "connect to the browser server",
+              details: clientDetails(params),
+            });
+            if (choice === "deny") {
+              const error = new Error(
+                "The user denied the new application connection.",
+              );
+              error.code = -32000;
+              throw error;
+            }
+          }
           return {
             protocolVersion: params.protocolVersion || PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "Local headless Chrome for web access. Open http(s) pages, read them, snapshots interactive elements, then click or type by snapshot id, selector, or visible text. Only http and https are allowed. Install Chrome/Chromium and set BROWSER_MCP_CHROME_PATH if it is not auto-detected.",
+              "Local headless Chrome for web access. Open http(s) pages, read them, snapshots interactive elements, then click or type by snapshot id, selector, or visible text. Only http and https are allowed. Install Chrome/Chromium and set BROWSER_MCP_CHROME_PATH if it is not auto-detected. Tool confirmation follows the ask-confirmation policy; every new application connection is confirmed separately.",
           };
+        }
         case "ping":
           return {};
         case "tools/list":
@@ -839,8 +892,15 @@ export function createBrowserServer({ session } = {}) {
 }
 
 function mainStdio() {
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
   const session = createBrowserSession();
-  const server = createBrowserServer({ session });
+  const server = createBrowserServer({
+    session,
+    askConfirmation,
+    confirmApplication: confirmAction,
+  });
 
   process.stdin.setEncoding("utf8");
   let buffer = "";
@@ -926,11 +986,18 @@ function mainStdio() {
   }
 
   console.error(
-    "browser-mcp ready (stdio). Chrome starts on the first browser_open call.",
+    `browser-mcp ready (stdio). Chrome starts on the first browser_open call. ${
+      askConfirmation
+        ? "Tool runs require native confirmation."
+        : "Tool runs are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask."
+    } Every new application connection asks.`,
   );
 }
 
 function mainHttp() {
+  const askConfirmation = askConfirmationEnabled(
+    process.argv.includes("--ask-confirmation"),
+  );
   const requestedHost = process.env.HOST || "127.0.0.1";
   if (!LOOPBACK_HOSTS.includes(requestedHost)) {
     console.error(
@@ -963,6 +1030,10 @@ function mainHttp() {
         browserProvider: () => pool.getBrowser(),
         isolate: !process.env.BROWSER_MCP_USER_DATA_DIR,
       }),
+    serverOptions: {
+      askConfirmation,
+      confirmApplication: confirmAction,
+    },
     idleTimeoutMs,
     maxSessions,
   });
@@ -1025,6 +1096,11 @@ function mainHttp() {
       token
         ? "Authentication: Bearer token required"
         : "Authentication: disabled (set MCP_BROWSER_TOKEN to require a Bearer token)",
+    );
+    console.log(
+      askConfirmation
+        ? "Confirmation: tool runs ask; every new application connection asks."
+        : "Confirmation: tool runs are auto-approved; set --ask-confirmation or CHAT_AI_TOOLS_CONFIRMATION=true to ask. Every new application connection still asks.",
     );
     const idleLabel =
       idleTimeoutMs > 0 ? `${Math.round(idleTimeoutMs / 1000)}s` : "disabled";

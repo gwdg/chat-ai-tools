@@ -24,6 +24,7 @@
   },
   "files": [
     "browser.mjs",
+    "dialog.mjs",
     "server.mjs",
     "README.md"
   ]

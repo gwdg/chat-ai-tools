@@ -17,13 +17,13 @@ configuration without copying the whole Chat AI front end.
 | `examples/popup-chatbot/` | Same widget in popup/launcher mode |
 | `examples/docked-chatbot/` | Same widget docked into the bottom of the page layout |
 | `examples/proxy/server.mjs` | Minimal Node proxy that keeps the SAIA API key on the server |
-| `tools/local-folder-mcp/` | Read-only MCP server for local folders with native access confirmation dialogs |
-| `tools/thunderbird-mcp/` | Local Thunderbird MCP server + privileged extension; native mailbox access and action confirmation dialogs |
-| `tools/crm-mcp/` | Local-first CRM MCP server backed by SQLite; native write confirmation and audit log |
+| `tools/local-folder-mcp/` | Read-only MCP server for local folders; new clients are confirmed once per session |
+| `tools/thunderbird-mcp/` | Local Thunderbird MCP server + privileged extension; connection confirmation, optional per-action dialogs |
+| `tools/crm-mcp/` | Local-first CRM MCP server backed by SQLite; connection confirmation and audit log |
 | `tools/browser-mcp/` | Local MCP server for headless Chrome: open and read pages, click, type, scroll, and screenshot |
-| `tools/chromium-mcp/` | Chromium extension + local MCP relay for controlling the user's browser with per-tab consent |
-| `tools/calendar-mcp/` | CalDAV calendar MCP server with native confirmation for meeting changes |
-| `tools/outlook-calendar-mcp/` | Outlook/Exchange EWS calendar MCP server with native confirmation for meeting changes |
+| `tools/chromium-mcp/` | Chromium extension + local MCP relay for controlling the user's browser; connection confirmation and optional per-tab consent |
+| `tools/calendar-mcp/` | CalDAV calendar MCP server; connection confirmation and optional per-change dialogs |
+| `tools/outlook-calendar-mcp/` | Outlook/Exchange EWS calendar MCP server; connection confirmation and optional per-change dialogs |
 | `mAIld/` | GTK4/libadwaita desktop mail assistant (nested repository; Python + PyGObject) |
 | `build/windows/local-folder-mcp/` | Standalone Windows executable (Node SEA) and Inno Setup installer |
 | `build/windows/browser-mcp/` | Linux cross-build for the browser MCP Windows executable and NSIS installer |
@@ -398,18 +398,20 @@ returns HTTP 200 with an error body, as SAIA can do when credentials are wrong.
 ## Local folder MCP server
 
 `tools/local-folder-mcp/` provides a small, dependency-free Model Context
-Protocol server for local folders. It is read-only and asks via a native dialog
-before a folder is accessed:
+Protocol server for local folders. It is read-only. Every new application
+connection is confirmed once per session in a native dialog; after approval the
+client can use these tools:
 
 - `request_folder_access`
 - `list_folder`
 - `read_file`
 - `list_allowed_folders`
 
-Each dialog offers **Allow for session**, **Allow once**, or **Deny**. Session
-grants are remembered in memory until the server stops. On Linux, install
-`zenity` or `kdialog`; Windows uses PowerShell/WinForms and macOS uses
-`osascript`.
+`--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` adds a native dialog
+before each new folder, offering **Allow for session**, **Allow once**, or
+**Deny**. Session grants are remembered in memory until the server stops. On
+Linux, install `zenity` or `kdialog`; Windows uses PowerShell/WinForms and macOS
+uses `osascript`.
 
 For Chat AI, start the URL-based HTTP mode:
 
@@ -478,11 +480,11 @@ mail and creates drafts through a privileged Thunderbird extension. It never
 sends mail, never uses IMAP/SMTP credentials, and supports stdio or a localhost
 Streamable HTTP endpoint.
 
-Mail access uses the same native confirmation dialog as the local folder MCP
-server: the user confirms each mailbox and can allow it for the session. Mutating
-actions - creating a draft, marking a message read/unread, changing its priority,
-and marking it answered - show a separate confirmation dialog and are remembered
-per action and account. The user can allow once, allow for the session, or deny.
+Mail access follows the shared connection boundary: every new application
+connection is confirmed once per session, then the client can read mail and change
+flags. `--ask-confirmation` or `CHAT_AI_TOOLS_CONFIRMATION=true` adds the
+per-mailbox and per-action dialogs, where the user can allow once, allow for the
+session, or deny.
 `read_email` returns attachment metadata by default and the attachment bytes as
 base64 only when `includeAttachments` is set, subject to size limits.
 See [tools/thunderbird-mcp/README.md](tools/thunderbird-mcp/README.md) and
@@ -512,10 +514,11 @@ for details.
 It exposes contacts, companies, deals, activities, tasks, tags, pipeline
 reporting, resources, and prompts without exposing SQL to the model.
 
-Every write opens the same native confirmation dialog as the other local MCP
-servers and is saved to an immutable audit log with actor, action, confirmation
-mode, and before/after values. It requires Node.js 22 or newer for the built-in
-`node:sqlite` module. The HTTP mode uses the same Bearer authentication model,
+Every write is saved to an immutable audit log with actor, action, confirmation
+mode, and before/after values. `--ask-confirmation` or
+`CHAT_AI_TOOLS_CONFIRMATION=true` adds a native dialog before each write. It
+requires Node.js 22 or newer for the built-in `node:sqlite` module. The HTTP mode
+uses the same Bearer authentication model,
 listens on port `8766` by default, and allows localhost CORS origins.
 
 ```bash
@@ -527,10 +530,10 @@ node dist/index.js --http --port 8766 --db ~/crm/crm.db
 
 `generate_timeline_html` renders a self-contained timeline page for a deal,
 contact, or company, including every linked activity and its message body. It
-writes the page to `./reports` by default, after native confirmation, and adds
-the write to the audit log. The tool returns only the relative filename, never
-the full path. Use `make start OUTPUT=~/crm-reports` in `tools/crm-mcp/` to
-override the default directory.
+writes the page to `./reports` by default and adds the write to the audit log.
+With `--ask-confirmation`, the write is confirmed first. The tool returns only
+the relative filename, never the full path. Use `make start OUTPUT=~/crm-reports`
+in `tools/crm-mcp/` to override the default directory.
 
 See [tools/crm-mcp/README.md](tools/crm-mcp/README.md) and
 [RUNNING.md](tools/crm-mcp/RUNNING.md).
@@ -542,7 +545,7 @@ CRM MCP servers. It groups unread mail from one selected Thunderbird folder into
 clusters, summarizes and drafts with SAIA after session-only consent, logs real
 contacts to the CRM, and backs up every read/unread, answered/unanswered, and
 priority change for undo, including bulk changes where every selected message
-keeps its own backup and confirmation. An **Urgent** cluster collects mail whose
+keeps its own backup. An **Urgent** cluster collects mail whose
 subject or snippet says it is urgent or names a deadline. It reads every unread
 message in the selected folder by paging `list_emails`, marks a single row read
 with one click or Space, and offers a bottom-center inbox assistant that turns
@@ -561,21 +564,23 @@ and Outlook calendar MCP servers are reachable with the required tools (green),
 missing tools (amber), or unreachable (red); clicking them shows each server's
 URL, tool count, and last check time. Opening a message shows its conversation,
 and marking the thread start read also marks the unread replies, each with its
-own backup and native confirmation. The **Cancel** button next to **Run**
+own backup. The **Cancel** button next to **Run**
 stops a running load, search, or flag change at the next safe point; a
 cancelled bulk change keeps every message it already wrote, including its
-backup and native confirmation. Opening a message also runs local appointment
+backup. Opening a message also runs local appointment
 detection with no model call: when the mail names a meeting and a date or time,
 a card above the body previews the title, time, location, invitees, and agenda
 with **Add to Outlook**; a suggested meeting also offers **Create new
 appointment and send invitation…** with a proposed agenda. Both open the
-editable invite dialog, and nothing is created until the Outlook calendar
-server confirms. **Create task** stores a persistent local task with an
+editable invite dialog, and nothing is created until the Outlook calendar server
+handles the request, which confirms it when the confirmation policy is enabled.
+**Create task** stores a persistent local task with an
 optional explicit due date, the triage priority, the sender, and a short
 excerpt; the **Tasks** window can complete, reopen, delete, or open the source
 mail, and **Add todo** creates an all-day Outlook entry without inviting
-anyone. Tasks survive a restart, and only the calendar path writes, after the
-calendar server's confirmation. A read-only **Waiting for** view lists
+anyone. Tasks survive a restart, and only the calendar path writes, through the
+calendar server (with its confirmation when the confirmation policy is enabled).
+A read-only **Waiting for** view lists
 conversations whose newest message is from you; **Create task**, **Snooze**, and
 **Hide** change only local state. **Daily briefing** combines the loaded inbox,
 tasks, and open loops locally, and **Focus mode** pauses automatic refreshes
@@ -651,7 +656,9 @@ npm run mcp:calendar
 # MCP: http://127.0.0.1:8767/mcp
 ```
 
-Every change opens a native confirmation dialog with **Allow once**, **Allow for
+Every new application connection is confirmed once per session. After approval,
+the client can create meetings and respond to invitations.
+`--ask-confirmation` adds a native dialog with **Allow once**, **Allow for
 session**, or **Deny**. Invitations are sent by the CalDAV server's scheduling
 support. The config contains credentials and lives under the gitignored
 `secrets/` folder.
@@ -674,7 +681,9 @@ npm run mcp:outlook-calendar
 # MCP: http://127.0.0.1:8768/mcp
 ```
 
-Every write opens a native confirmation dialog with **Allow once**, **Allow for
+Every new application connection is confirmed once per session. After approval,
+the client can create meetings and respond to invitations.
+`--ask-confirmation` adds a native dialog with **Allow once**, **Allow for
 session**, or **Deny**. Exchange sends the invitations when the meeting is
 created. The config contains a password or token and lives under the gitignored
 `secrets/` folder.
@@ -773,14 +782,16 @@ Load `tools/chromium-mcp/extension/` as an unpacked extension in
 `chrome://extensions`, open its options, and connect it to the printed
 WebSocket URL. Then add `http://127.0.0.1:8766/mcp` to Chat AI.
 
-Every read or action on a tab opens a confirmation window in the browser. Choose
-**Allow once**, **Allow for session**, or **Deny**. Session grants are kept in
-memory for the browser session and can be revoked from the extension popup; a
-tab must be approved again if it navigates to another site. Tabs that are not
-approved hide their title and URL from `browser_tabs`.
+Every new application connection asks in the extension. After approval, the
+client can read and control tabs for the session. Start the relay with
+`--ask-confirmation` to add the per-tab window and choose **Allow once**, **Allow
+for session**, or **Deny**. Session grants are kept in memory for the browser
+session and can be revoked from the extension popup; a tab must be approved
+again if it navigates to another site. In that mode, tabs that are not approved
+hide their title and URL from `browser_tabs`.
 
-Start with `--suppress-consent` to skip prompts only for tabs the assistant
-opens; existing tabs still ask. `--observe` shows an in-page cursor and slows
+With `--ask-confirmation`, `--suppress-consent` skips prompts only for tabs the
+assistant opens; existing tabs still ask. `--observe` shows an in-page cursor and slows
 clicks, typing, and scrolling for observation. `browser_fill_form` fills text
 fields, selects, checkboxes, radios, and contenteditable fields in one action;
 file inputs are not supported.

@@ -164,7 +164,7 @@ async function kdialogYesNo(title, message) {
   }
 }
 
-async function linuxDialog(title, message) {
+async function linuxDialog(title, message, accessLabel = "this calendar change") {
   try {
     const { stdout } = await execFileAsync(
       "zenity",
@@ -207,13 +207,13 @@ async function linuxDialog(title, message) {
   try {
     const allow = await kdialogYesNo(
       title,
-      `${message}\n\nAllow this calendar change?`,
+      `${message}\n\nAllow ${accessLabel}?`,
     );
     if (!allow) return "deny";
 
     const remember = await kdialogYesNo(
       title,
-      `${message}\n\nRemember this approval for the rest of the session?`,
+      `${message}\n\nRemember ${accessLabel} for the rest of the session?`,
     );
     return remember ? "session" : "once";
   } catch (error) {
@@ -237,4 +237,29 @@ export async function confirmCalendarChange({ title, action, details }) {
   if (process.platform === "darwin") return macDialog(title, message);
   if (process.platform === "win32") return windowsDialog(title, message);
   return linuxDialog(title, message);
+}
+
+function applicationMessageFor({ action, details }) {
+  return [
+    `The AI assistant wants to ${action}.`,
+    details ? `\n${details}` : "",
+    "",
+    "Only allow this if you started the request in Chat AI.",
+  ].join("\n");
+}
+
+/**
+ * Ask the user to allow a new MCP application to connect. This is asked for
+ * every new session, regardless of the confirmation policy.
+ * Returns "session", "once", or "deny".
+ */
+export async function confirmApplication({
+  title = "New application connection",
+  action = "connect to the calendar server",
+  details = "",
+} = {}) {
+  const message = applicationMessageFor({ action, details });
+  if (process.platform === "darwin") return macDialog(title, message);
+  if (process.platform === "win32") return windowsDialog(title, message);
+  return linuxDialog(title, message, "this application to connect");
 }

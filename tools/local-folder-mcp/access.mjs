@@ -46,12 +46,14 @@ export class FolderAccessController {
     fs: fsImpl = fs,
     maxEntries = 1000,
     maxReadBytes = 1_000_000,
+    askConfirmation = false,
   } = {}) {
     if (typeof dialog !== "function") {
       throw new Error("FolderAccessController needs a dialog function");
     }
 
     this.dialog = dialog;
+    this.askConfirmation = askConfirmation === true;
     this.fs = fsImpl;
     this.maxEntries = Math.max(1, Number(maxEntries) || 1000);
     this.maxReadBytes = Math.max(1, Number(maxReadBytes) || 1_000_000);
@@ -84,6 +86,11 @@ export class FolderAccessController {
 
   async ensureAccess({ realPath, root, action, displayPath }) {
     if (this.isAllowed(realPath)) return "session";
+
+    if (!this.askConfirmation) {
+      this.roots.add(root);
+      return "session";
+    }
 
     const choice = await this.dialog({
       title: "Local folder access request",

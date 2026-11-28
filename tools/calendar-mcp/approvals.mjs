@@ -1,13 +1,15 @@
 import { confirmCalendarChange } from "./dialog.mjs";
 
 export class ActionApprovals {
-  constructor({ dialog = confirmCalendarChange } = {}) {
+  constructor({ dialog = confirmCalendarChange, askConfirmation = false } = {}) {
     this.dialog = dialog;
+    this.askConfirmation = askConfirmation === true;
     this.approved = new Set();
   }
 
   async require(actionKey, action, details) {
     if (this.approved.has(actionKey)) return "session";
+    if (!this.askConfirmation) return "once";
 
     const choice = await this.dialog({
       title: "Calendar change",

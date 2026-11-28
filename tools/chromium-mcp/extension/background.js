@@ -16,10 +16,20 @@ const state = {
   error: null,
   relayUrl: null,
   relayVersion: null,
-  modes: { suppressConsent: false, observe: false, observeDelayMs: 900 },
+  modes: {
+    suppressConsent: false,
+    autoApprove: true,
+    observe: false,
+    observeDelayMs: 900,
+  },
 };
 
-const mode = { suppressConsent: false, observe: false, observeDelayMs: 900 };
+const mode = {
+  suppressConsent: false,
+  autoApprove: true,
+  observe: false,
+  observeDelayMs: 900,
+};
 
 let socket = null;
 let reconnectTimer = null;
@@ -71,6 +81,7 @@ function observeDelay() {
 
 function applyModes(modes) {
   mode.suppressConsent = modes?.suppressConsent === true;
+  mode.autoApprove = modes?.autoApprove === true;
   mode.observe = modes?.observe === true;
   const delay = Number(modes?.observeDelayMs);
   mode.observeDelayMs =
@@ -318,6 +329,7 @@ function detailsFor(id) {
   const entry = pendingConfirmations.get(id);
   if (!entry) return null;
   return {
+    kind: entry.kind || "tab",
     purpose: entry.purpose,
     title: entry.title,
     url: entry.url,
@@ -385,10 +397,14 @@ async function resolveConfirmation(id, choice, reason) {
 
   if (choice === "deny") {
     entry.reject(
-      new Error(reason || "The user denied access to this tab."),
+      new Error(
+        entry.kind === "application"
+          ? "The user denied the new application connection."
+          : reason || "The user denied access to this tab.",
+      ),
     );
   } else {
-    if (choice === "session") await saveSessionGrant(entry.key);
+    if (choice === "session" && entry.key) await saveSessionGrant(entry.key);
     entry.resolve({ choice, origin: entry.origin, key: entry.key });
   }
 
@@ -413,6 +429,9 @@ function requestAccess(tabId, purpose, urlOverride) {
     }
 
     const key = tabGrantKey(tabId, url);
+    if (mode.autoApprove) {
+      return { tab, origin, key, choice: "auto" };
+    }
     if (
       canAutoApproveTab({
         suppressConsent: mode.suppressConsent,
@@ -1306,6 +1325,27 @@ async function ensureAccess(params, purpose, urlOverride) {
 }
 
 const handlers = {
+  async "app.confirm"(params) {
+    return await new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      pendingConfirmations.set(id, {
+        id,
+        kind: "application",
+        tabId: null,
+        purpose: params.purpose || "connect this application to the browser",
+        title: params.title || "MCP client",
+        url: params.url || "",
+        origin: params.origin || "",
+        key: null,
+        resolve,
+        reject,
+        timer: null,
+      });
+      confirmationQueue.push(id);
+      void showNextConfirmation();
+    });
+  },
+
   async "tabs.list"() {
     const tabs = await chrome.tabs.query({});
     const grants = await sessionGrants();
