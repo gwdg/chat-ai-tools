@@ -487,10 +487,16 @@ Its invariants:
   signature; an empty agenda is better than arbitrary body text. The card
   above the message shows the proposed title, time, location, invitees, and
   agenda; **Add to Outlook** appears for a confirmed slot and **Create new
-  appointment and send invitation…** for a suggested meeting. Both open the
-  normal editable `InviteWindow`; creating still goes through `create_event`
-  and its native Allow once / Allow for session / Deny confirmation. Exchange
-  sends the invitations; mAIld has no send path.
+  appointment and send invitation…** for a suggested meeting. A location that
+  is empty or names only an online platform is replaced by the configured
+  `calendar.online_meeting_url` (`MAILD_CALENDAR_ONLINE_URL`); a physical room
+  or an explicit `http(s)` link is kept. Saving first checks the exact slot with
+  the read-only `find_free_busy` tool; an overlap raises a conflict before any
+  write, and only an explicit **Create anyway** retries with `force=True`. A
+  failed availability check blocks the write. Both buttons open the normal
+  editable `InviteWindow`; creating still goes through `create_event` and its
+  native Allow once / Allow for session / Deny confirmation. Exchange sends the
+  invitations; mAIld has no send path.
 - **Local tasks are persistent; calendar todos stay gated.** **Create task**
   extracts a title from the cleaned subject, an optional explicit future due
   date, the triage priority, the sender, and a bounded excerpt locally, and
@@ -592,8 +598,9 @@ Its invariants:
   are `0600`. Never commit `mAIld/secrets/saia.json`.
 - **MCP is loopback HTTP only.** mAIld reaches Thunderbird, CRM, and calendar
   through `http://`/`https://` URLs on `127.0.0.1`, `::1`, or `localhost`. It
-  has no stdio transport; `McpServerConfig.validate` rejects a remote host and a
-  non-HTTP URL.
+  has no stdio transport; `McpServerConfig.validate` and `McpClient` reject a
+  remote host and a non-HTTP URL, so a command-like `stdio://` value cannot
+  start a process.
 - **No secrets in logs.** Never log keys, tokens, message bodies, subjects, or
   addresses. The logger writes to stderr only.
 - **One GTK thread.** MCP and LLM work runs in `maild/ui/worker.py`; only
@@ -982,6 +989,11 @@ Environment overrides:
       with the proposed title, time, location, invitees, and agenda, and offers
       **Add to Outlook** plus **Create new appointment and send invitation…**
       without writing anything until the calendar server confirms.
+- [ ] `mAIld` checks the exact invite slot with `find_free_busy` before
+      `create_event`, blocks on a conflict until **Create anyway**, blocks a
+      failed check, and fills an empty or online-only location from
+      `calendar.online_meeting_url` while keeping a physical room or explicit
+      meeting URL.
 - [ ] `mAIld` assistant flag changes touch only ids of the loaded inbox, and a
       misspelled or unsupported action cannot become a flag change.
 - [ ] `mAIld` tasks survive a restart, completing or deleting one changes no
