@@ -459,6 +459,26 @@ Its invariants:
   the Outlook calendar server's native confirmation. The calendar result is
   remembered on the task (`calendar_created`, `calendar_event_id`). mAIld still
   has no send path.
+- **Open loops are read-only; their snooze is local.** **Waiting for** lists
+  recent Sent messages whose conversation the user wrote last, after loading and
+  checking the newest message of up to 40 conversations. It never changes a
+  flag, folder, or server state and never calls a model. **Create task** reads
+  the sent message only; **Snooze** and **Hide** store a date in the local
+  `waiting_state` table keyed by conversation id. Do not merge Sent mail into
+  the inbox or create a Thunderbird folder for the tracker.
+- **Briefing, focus mode, and digest are local.** **Daily briefing** is built
+  from the loaded summaries, stored triage results, open tasks, and waiting
+  items without extra mail, model calls, or writes. **Focus mode** only defers
+  the coalesced automatic `_schedule_reload`; explicit **Reload inbox**,
+  immediate row updates, backups, and native confirmations still work.
+  **Digest** is extractive, keeps the original sentence and sender, skips quoted
+  replies and signatures, caps its input and output, and never summarizes with a
+  model or stores the result.
+- **Mail questions are grounded and consent-gated.** **Ask my mail** answers only
+  from `RagIndex.context` chunks inside the escaped `<retrieved_context>` block
+  and must raise `ConsentRequired` without session consent. It shows the source
+  excerpts and sends no tools. Attachments stay metadata-only; do not imply that
+  their content is searched.
 - **Fail-closed backups.** Read/unread, answered/unanswered, priority changes,
   and draft-with-mark-answered write a local snapshot first. If backups are
   disabled or the snapshot cannot be written or indexed, abort the change.
@@ -898,6 +918,15 @@ Environment overrides:
 - [ ] `mAIld` tasks survive a restart, completing or deleting one changes no
       mail, and an all-day calendar todo invites nobody and is written only
       after the Outlook calendar server's native confirmation.
+- [ ] `mAIld` **Waiting for** loads recent Sent mail read-only, closes a loop
+      when someone replies, and keeps **Snooze**/**Hide** in the local
+      `waiting_state` table only.
+- [ ] `mAIld` **Daily briefing** uses no extra fetch, model call, or write, and
+      **Focus mode** defers only the automatic reload while **Reload inbox**
+      still works.
+- [ ] `mAIld` **Digest** is extractive, keeps the original sentence and sender,
+      and calls no model; **Ask my mail** requires consent, sends only retrieved
+      excerpts, and keeps the sources visible.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.

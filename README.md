@@ -573,9 +573,16 @@ optional explicit due date, the triage priority, the sender, and a short
 excerpt; the **Tasks** window can complete, reopen, delete, or open the source
 mail, and **Add todo** creates an all-day Outlook entry without inviting
 anyone. Tasks survive a restart, and only the calendar path writes, after the
-calendar server's confirmation. The inbox assistant only changes flags on mail
-already loaded in mAIld. It never sends mail, and every write needs the app's
-approval plus the MCP server's native dialog.
+calendar server's confirmation. A read-only **Waiting for** view lists
+conversations whose newest message is from you; **Create task**, **Snooze**, and
+**Hide** change only local state. **Daily briefing** combines the loaded inbox,
+tasks, and open loops locally, and **Focus mode** pauses automatic refreshes
+until it is turned off. **Digest** extracts deadlines, questions, decisions,
+commitments, and requests from a conversation without a model, and **Ask my
+mail** answers questions from the local search index with session consent. The
+inbox assistant only changes flags on mail already loaded in mAIld. It never
+sends mail, and every write needs the app's approval plus the MCP server's
+native dialog.
 
 ```bash
 cd mAIld
