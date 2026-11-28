@@ -484,9 +484,15 @@ Its invariants:
   thank-yous, and calls for papers stay undetected unless a reschedule phrase
   and a new slot are present; a past slot is history. The agenda prefers an
   explicit agenda/topic block and excludes greetings, filler, quotes, and the
-  signature; an empty agenda is better than arbitrary body text. The card
-  above the message shows the proposed title, time, location, invitees, and
-  agenda; **Add to Outlook** appears for a confirmed slot and **Create new
+  signature; an empty agenda is better than arbitrary body text. An event
+  announcement (a lecture, talk, celebration, or party invitation) is detected
+  when a paragraph names a concrete date or time range plus an event word or a
+  place phrase, and the mail also invites attendance or says the event takes
+  place; it uses **Add to Outlook**, keeps the physical room, and adds the
+  event to the user's own calendar with no attendees. Month-name dates,
+  12-hour times, and inline venues are parsed locally. The card above the
+  message shows the proposed title, time, location, invitees, and agenda;
+  **Add to Outlook** appears for a confirmed slot and **Create new
   appointment and send invitation…** for a suggested meeting. A location that
   is empty or names only an online platform is replaced by the configured
   `calendar.online_meeting_url` (`MAILD_CALENDAR_ONLINE_URL`); a physical room
@@ -989,6 +995,10 @@ Environment overrides:
       with the proposed title, time, location, invitees, and agenda, and offers
       **Add to Outlook** plus **Create new appointment and send invitation…**
       without writing anything until the calendar server confirms.
+- [ ] `mAIld` offers **Add to Outlook** for an event announcement (for example
+      a lecture invitation with `December 15, 2026`, `5:00 p.m.`, and an inline
+      venue), parses those dates, times, and venues locally, and adds the event
+      without inviting the announcement's recipients.
 - [ ] `mAIld` checks the exact invite slot with `find_free_busy` before
       `create_event`, blocks on a conflict until **Create anyway**, blocks a
       failed check, and fills an empty or online-only location from
