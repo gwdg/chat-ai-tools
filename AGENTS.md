@@ -474,6 +474,12 @@ Its invariants:
   affected widgets are updated; the backup may reuse a cached body (prior flags
   from the live summary) and the full reconcile is coalesced. The backup and
   native Thunderbird confirmation still happen before the flag changes.
+- **Cancel stops at a safe point.** The **Cancel** button next to **Run** sets
+  `maild/cancel.py`'s token, closes the in-flight MCP or LLM response, and
+  workers check it between pages, batches, and bulk messages. A cancelled flag
+  change keeps every message it already wrote, including its backup and native
+  confirmation, and only skips the next one. The token is re-armed only after
+  the last worker of that operation has delivered its result.
 - **Mail bodies use only the safe rich-text renderer.** `maild/richtext.py`
   converts HTML and Markdown to escaped Pango markup for the body label; raw
   HTML never goes to a web view. Only absolute `http`/`https` URLs become links,
@@ -855,6 +861,9 @@ Environment overrides:
 - [ ] `mAIld` shows green/amber/red MCP server dots, and the status probe uses a
       fresh read-only session without touching mail, the LLM, or the app's
       long-lived sessions.
+- [ ] `mAIld` Cancel stops a running operation at the next safe point, keeps
+      every backup and confirmed write that already ran, and is insensitive
+      when nothing is pending.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.
