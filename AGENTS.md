@@ -419,13 +419,27 @@ Its invariants:
   list.
 - **Colleagues comes from CRM membership.** A sender is a colleague only on an
   exact email or full-name match in the CRM contact directory. Mailing-list mail
-  is never a colleague, and specific clusters keep precedence.
-- **Category feedback is local.** Wrong-category reports live in the local
-  `category_corrections` table with the predicted and chosen cluster, the
+  is never a colleague, and specific clusters keep precedence. `Needs
+  signature`, `Mailing lists`, and `Göttingen Anträge` are deterministic local
+  clusters: signing requests, `List-*`/`Precedence` bulk mail, and University of
+  Göttingen Anträge/forms. Every cluster stays visible in the sidebar so it can
+  receive a drag-and-drop.
+- **Drag-and-drop moves mail and feeds local rules.** An email row is a
+  `Gtk.DragSource` and only real cluster rows are `Gtk.DropTarget`s; **All
+  unread** and **Similar mail** are views, not targets. Dropping calls the
+  normal correction/manual-override path, updates the list immediately, and uses
+  the same local feedback as the wrong-category dialog. The dialog applies a
+  real cluster as soon as it is selected and has no second confirm click; its
+  button only records without moving.
+- **Category feedback is local and small.** Wrong-category reports live in the
+  local `category_corrections` table with the predicted and chosen cluster, the
   prediction source, an optional note, and a bounded copy of the signal text.
-  They are for later rule tuning (`maild --corrections`), never leave the
-  machine, and never rewrite rules at runtime. Choosing a cluster still uses
-  the normal manual override; "not sure" only records the report.
+  `maild/learning.py` derives exact-sender and subject-word rules: at least two
+  agreeing reports and a 75 % majority, sender rules win, conflicts never
+  become a rule, manual overrides stay, and learned mail skips the LLM.
+  `triage.learn_from_corrections` disables it; `maild --rules` shows the rules
+  and `maild --clear-corrections` removes the feedback. Nothing leaves the
+  machine and no model is called.
 - **Mark-read stays responsive.** The row leaves the list immediately and only
   affected widgets are updated; the backup may reuse a cached body (prior flags
   from the live summary) and the full reconcile is coalesced. The backup and

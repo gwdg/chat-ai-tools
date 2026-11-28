@@ -83,6 +83,16 @@ function displayHeaders(headers: PostalHeaders): Record<string, string> {
     "references",
     "content-type",
     "x-mozilla-status",
+    // List/bulk headers let clients detect mailing lists and mass mail without
+    // guessing from the sender name.
+    "list-id",
+    "list-post",
+    "list-subscribe",
+    "list-unsubscribe",
+    "list-help",
+    "list-owner",
+    "precedence",
+    "x-mailing-list",
   ];
   const result: Record<string, string> = {};
   for (const key of keys) result[key] = sanitizeHeaderText(headers[key] ?? "");
