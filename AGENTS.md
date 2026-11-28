@@ -413,6 +413,12 @@ Its invariants:
   them, fetch extra mail, or call a model. Only real cluster rows are drop
   targets. **Mark all read** uses the normal bulk path with one backup and one
   Thunderbird confirmation per message.
+- **The MCP status probe is read-only.** The three header dots come from
+  `maild/mcp_status.py`, which opens a fresh short-timeout MCP session, calls
+  `initialize` and `tools/list`, closes it, and reports green, amber (missing
+  tools), or red (unreachable) for Thunderbird, CRM, and Outlook calendar. It
+  must never reuse or disturb the app's long-lived sessions, read mail, call the
+  LLM, or write anything. No token, subject, or address may be logged.
 - **The thread parent owns the read expansion.** A conversation is ordered
   locally oldest first; the earliest message is the thread start. The
   **Conversation** list is a read-only view that opens any message in the
@@ -846,6 +852,9 @@ Environment overrides:
 - [ ] Every `mAIld` flag change writes a backup first or aborts.
 - [ ] `mAIld` temporary subfolders stay in memory, create no Thunderbird folder,
       call no model, and mark read through the normal bulk path.
+- [ ] `mAIld` shows green/amber/red MCP server dots, and the status probe uses a
+      fresh read-only session without touching mail, the LLM, or the app's
+      long-lived sessions.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.

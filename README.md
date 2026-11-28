@@ -554,10 +554,13 @@ and subject; the next load retries the AI. The **Group** menu can also classify
 the loaded unread mail of the selected folder into temporary subfolders by
 sender and topic, sender, or topic. Those groups are a local in-memory view, not
 Thunderbird folders: nothing is created, moved, or written, and no model is
-called. Opening a message shows its conversation, and marking the thread start
-read also marks the unread replies, each with its own backup and native
-confirmation. It never sends mail, and every write needs the app's approval plus
-the MCP server's native dialog.
+called. Three coloured dots in the header report whether the Thunderbird, CRM,
+and Outlook calendar MCP servers are reachable with the required tools (green),
+missing tools (amber), or unreachable (red); clicking them shows each server's
+URL, tool count, and last check time. Opening a message shows its conversation,
+and marking the thread start read also marks the unread replies, each with its
+own backup and native confirmation. It never sends mail, and every write needs
+the app's approval plus the MCP server's native dialog.
 
 ```bash
 cd mAIld
