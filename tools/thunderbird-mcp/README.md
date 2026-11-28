@@ -135,7 +135,7 @@ If several profiles exist, `profiles.ini` defaults are preferred. Use
 | `list_accounts` | Show accounts, identities, and Drafts folders from Thunderbird. |
 | `list_folders` | Show folders with types and message counts from Thunderbird. |
 | `list_emails` | List message summaries with sender, subject, conversation, unread, and date-window filters. Summaries include a preview and salutation. |
-| `read_email` | Read one message in full, with optional HTML and attachment metadata. |
+| `read_email` | Read one message in full, with optional HTML and attachment metadata or base64 attachment content on request. |
 | `search_emails` | Search headers and, by default, bodies across folders. |
 | `create_draft` | Create a draft in Thunderbird. Never sends. Asks for native confirmation. With `inReplyTo`, quotes the original; `markReplied: true` asks separately to mark it answered. |
 | `set_email_read` | Mark a message read or unread through Thunderbird. Asks for native confirmation. |
@@ -171,7 +171,26 @@ Typical flow:
 (mode `0600`), with metadata in a JSON frontmatter block. Marking a message
 unread via `set_email_read` deletes its cache file. Override the directory with
 `THUNDERBIRD_MCP_CACHE_DIR`. `cache/` is git-ignored and contains confidential
-mail content; never publish or share it.
+mail content; never publish or share it. Attachment bytes are never cached.
+
+### Attachments
+
+`read_email` always returns attachment metadata (`filename`, `contentType`,
+`size`). Set `includeAttachments: true` to also receive the bytes:
+
+```json
+{
+  "id": "...",
+  "includeAttachments": true
+}
+```
+
+Each returned attachment then contains `contentBase64` with
+`contentEncoding: "base64"`. Content is omitted when an attachment exceeds
+10 MiB or the message exceeds 20 MiB in total; the attachment keeps its metadata
+and gets `omitted: "too-large"` or `omitted: "over-total-limit"`. An attachment
+with no readable body reports `omitted: "unavailable"`. Treat attachment content
+as untrusted and confidential, and do not forward it without the user's consent.
 
 ## Filtering emails
 
@@ -330,7 +349,7 @@ Debug Add-ons** so Thunderbird reads the new schema.
   encode the folder plus the RFC Message-ID and/or extension id; re-list if an
   id goes stale.
 - Search uses Thunderbird's `fullText` query plus server-side header filtering.
-- Attachments are exposed as metadata when reading; draft attachments are
-  accepted as base64.
+- Attachments are exposed as metadata when reading and as base64 with
+  `includeAttachments`; draft attachments are accepted as base64.
 - `list_profiles` still scans local profile directories to locate the bridge;
   it does not read mail files.

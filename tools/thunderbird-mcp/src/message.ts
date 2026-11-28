@@ -1,4 +1,4 @@
-import { simpleParser } from "mailparser";
+import { simpleParser, type Attachment } from "mailparser";
 
 import {
   decodeTransferEncoding,
@@ -15,6 +15,7 @@ import type {
   EmailAddress,
   FolderInfo,
   MessageSummary,
+  ParsedAttachment,
   ParsedMessage,
 } from "./types.js";
 
@@ -165,10 +166,63 @@ function normalizeReferences(value: unknown): string[] {
     .filter((item): item is string => Boolean(item));
 }
 
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+export interface AttachmentOptions {
+  /** Include attachment bytes as base64. Metadata is always returned. */
+  includeContent?: boolean;
+  maxAttachmentBytes?: number;
+  maxTotalAttachmentBytes?: number;
+}
+
+export function buildAttachmentViews(
+  attachments: Attachment[],
+  options: AttachmentOptions = {},
+): ParsedAttachment[] {
+  const maxAttachmentBytes =
+    options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+  const maxTotalBytes =
+    options.maxTotalAttachmentBytes ?? DEFAULT_MAX_TOTAL_ATTACHMENT_BYTES;
+  let includedBytes = 0;
+
+  return attachments.map((attachment) => {
+    const content = Buffer.isBuffer(attachment.content)
+      ? attachment.content
+      : undefined;
+    const view: ParsedAttachment = {
+      filename: sanitizeHeaderText(attachment.filename || "(unnamed)"),
+      contentType: sanitizeHeaderText(
+        attachment.contentType || "application/octet-stream",
+      ),
+      size: attachment.size ?? content?.length ?? 0,
+    };
+
+    if (!options.includeContent) return view;
+    if (!content) {
+      return { ...view, omitted: "unavailable" };
+    }
+    if (content.length > maxAttachmentBytes) {
+      return { ...view, omitted: "too-large" };
+    }
+    if (includedBytes + content.length > maxTotalBytes) {
+      return { ...view, omitted: "over-total-limit" };
+    }
+
+    includedBytes += content.length;
+    return {
+      ...view,
+      contentBase64: content.toString("base64"),
+      contentEncoding: "base64",
+    };
+  });
+}
+
 export async function parseFullMessage(
   folder: FolderInfo,
   ref: RawMessageRef,
   includeHtml: boolean,
+  attachmentOptions: AttachmentOptions = {},
 ): Promise<ParsedMessage> {
   const { headerBlock, body } = splitHeaderBody(ref.raw);
   const headers = parseHeaderMap(headerBlock);
@@ -208,13 +262,10 @@ export async function parseFullMessage(
         includeHtml && typeof parsed.html === "string"
           ? sanitizeUntrustedText(parsed.html)
           : undefined,
-      attachments: (parsed.attachments ?? []).map((attachment) => ({
-        filename: sanitizeHeaderText(attachment.filename || "(unnamed)"),
-        contentType: sanitizeHeaderText(
-          attachment.contentType || "application/octet-stream",
-        ),
-        size: attachment.size ?? 0,
-      })),
+      attachments: buildAttachmentViews(
+        (parsed.attachments ?? []) as Attachment[],
+        attachmentOptions,
+      ),
       read: flags.read,
       flagged: flags.flagged,
       replied: flags.replied,

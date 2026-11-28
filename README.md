@@ -483,6 +483,8 @@ server: the user confirms each mailbox and can allow it for the session. Mutatin
 actions - creating a draft, marking a message read/unread, changing its priority,
 and marking it answered - show a separate confirmation dialog and are remembered
 per action and account. The user can allow once, allow for the session, or deny.
+`read_email` returns attachment metadata by default and the attachment bytes as
+base64 only when `includeAttachments` is set, subject to size limits.
 See [tools/thunderbird-mcp/README.md](tools/thunderbird-mcp/README.md) and
 [RUNNING.md](tools/thunderbird-mcp/RUNNING.md).
 

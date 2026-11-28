@@ -1020,108 +1020,119 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Read an email",
       description:
-        "Read one email in full, including the decoded text body and attachment metadata. The user confirms access to the mailbox in a native dialog and may allow it for the session.",
+        "Read one email in full, including the decoded text body and attachment metadata. Set includeAttachments to receive attachment bytes as base64 within size limits; metadata is always returned. The user confirms access to the mailbox in a native dialog and may allow it for the session.",
       inputSchema: {
         id: z.string().optional().describe("Message id returned by list_emails or search_emails."),
         folder: z.string().optional().describe("Folder id/path/name when id is not provided."),
         index: z.number().int().min(0).optional().describe("Message index within the folder."),
         includeHtml: z.boolean().default(false),
+        includeAttachments: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Include attachment content as base64 (max 10 MiB per attachment, 20 MiB total). Larger or unavailable attachments are returned as metadata with an omitted reason.",
+          ),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ id, folder, index, includeHtml }) =>
-      guard("read_email", { id, folder, index, includeHtml }, async () => {
-        const selected = selectedProfile(options.profile);
-        const [extensionAccounts, extensionFolders] = await Promise.all([
-          listAccountsViaExtension(selected.root),
-          listFoldersViaExtension(selected.root, false),
-        ]);
-        const context = contextFromExtension(
-          selected.root,
-          selected.name,
-          extensionAccounts,
-          extensionFolders,
-        );
-        let targetFolder: FolderInfo;
-        let targetIndex: number;
-        let targetKey: string | undefined;
-        let targetMessageId: string | undefined;
-        let targetExtensionId: string | undefined;
-        let extensionMessage: ExtensionMessage | undefined;
-
-        if (id) {
-          const decoded = decodeMessageId(id);
-          const folderById = context.folders.find(
-            (candidate) => candidate.id === decoded.folderId,
+    async ({ id, folder, index, includeHtml, includeAttachments }) =>
+      guard(
+        "read_email",
+        { id, folder, index, includeHtml, includeAttachments },
+        async () => {
+          const selected = selectedProfile(options.profile);
+          const [extensionAccounts, extensionFolders] = await Promise.all([
+            listAccountsViaExtension(selected.root),
+            listFoldersViaExtension(selected.root, false),
+          ]);
+          const context = contextFromExtension(
+            selected.root,
+            selected.name,
+            extensionAccounts,
+            extensionFolders,
           );
-          if (!folderById) {
+          let targetFolder: FolderInfo;
+          let targetIndex: number;
+          let targetKey: string | undefined;
+          let targetMessageId: string | undefined;
+          let targetExtensionId: string | undefined;
+          let extensionMessage: ExtensionMessage | undefined;
+
+          if (id) {
+            const decoded = decodeMessageId(id);
+            const folderById = context.folders.find(
+              (candidate) => candidate.id === decoded.folderId,
+            );
+            if (!folderById) {
+              throw new UserError(
+                "That message id belongs to a folder that is no longer present. List the folder again.",
+              );
+            }
+            targetFolder = folderById;
+            targetIndex = decoded.index;
+            targetKey = decoded.key;
+            targetMessageId = decoded.messageId;
+            targetExtensionId = decoded.extensionId;
+            await requireMailboxAccess(
+              context,
+              targetFolder,
+              `read one email from ${targetFolder.path}`,
+              [`Message id: ${id}`],
+            );
+          } else {
+            if (!folder || index === undefined) {
+              throw new UserError("Provide either id, or both folder and index.");
+            }
+            targetFolder = resolveFolder(context, folder);
+            targetIndex = index;
+            await requireMailboxAccess(
+              context,
+              targetFolder,
+              `read one email from ${targetFolder.path}`,
+              [`Message index: ${index}`],
+            );
+            const messages = await listMessagesViaExtension(context.root, {
+              folderId: targetFolder.id,
+              limit: 1,
+              offset: index,
+            });
+            extensionMessage = messages[0];
+            targetExtensionId = extensionMessage?.id;
+            targetMessageId = extensionMessage?.headerMessageId?.replace(/^<|>$/g, "");
+          }
+
+          if (!targetMessageId && !targetExtensionId) {
             throw new UserError(
-              "That message id belongs to a folder that is no longer present. List the folder again.",
+              "That message could not be found. Re-list the folder in Thunderbird, then retry.",
             );
           }
-          targetFolder = folderById;
-          targetIndex = decoded.index;
-          targetKey = decoded.key;
-          targetMessageId = decoded.messageId;
-          targetExtensionId = decoded.extensionId;
-          await requireMailboxAccess(
-            context,
-            targetFolder,
-            `read one email from ${targetFolder.path}`,
-            [`Message id: ${id}`],
+          const raw = await readRawFromExtension(
+            context.root,
+            targetExtensionId,
+            targetMessageId,
           );
-        } else {
-          if (!folder || index === undefined) {
-            throw new UserError("Provide either id, or both folder and index.");
+          const parsed = await parseFullMessage(
+            targetFolder,
+            {
+              index: targetIndex,
+              key: targetKey,
+              fromLine: "",
+              raw: raw.raw,
+            },
+            includeHtml,
+            { includeContent: includeAttachments },
+          );
+          if (extensionMessage) {
+            parsed.read = Boolean(extensionMessage.read);
+            parsed.flagged = Boolean(extensionMessage.flagged);
+          } else {
+            if (typeof raw.read === "boolean") parsed.read = raw.read;
+            if (typeof raw.flagged === "boolean") parsed.flagged = raw.flagged;
           }
-          targetFolder = resolveFolder(context, folder);
-          targetIndex = index;
-          await requireMailboxAccess(
-            context,
-            targetFolder,
-            `read one email from ${targetFolder.path}`,
-            [`Message index: ${index}`],
-          );
-          const messages = await listMessagesViaExtension(context.root, {
-            folderId: targetFolder.id,
-            limit: 1,
-            offset: index,
-          });
-          extensionMessage = messages[0];
-          targetExtensionId = extensionMessage?.id;
-          targetMessageId = extensionMessage?.headerMessageId?.replace(/^<|>$/g, "");
-        }
-
-        if (!targetMessageId && !targetExtensionId) {
-          throw new UserError(
-            "That message could not be found. Re-list the folder in Thunderbird, then retry.",
-          );
-        }
-        const raw = await readRawFromExtension(
-          context.root,
-          targetExtensionId,
-          targetMessageId,
-        );
-        const parsed = await parseFullMessage(
-          targetFolder,
-          {
-            index: targetIndex,
-            key: targetKey,
-            fromLine: "",
-            raw: raw.raw,
-          },
-          includeHtml,
-        );
-        if (extensionMessage) {
-          parsed.read = Boolean(extensionMessage.read);
-          parsed.flagged = Boolean(extensionMessage.flagged);
-        } else {
-          if (typeof raw.read === "boolean") parsed.read = raw.read;
-          if (typeof raw.flagged === "boolean") parsed.flagged = raw.flagged;
-        }
-        await cacheMessage(parsed);
-        return parsed;
-      }),
+          await cacheMessage(parsed);
+          return parsed;
+        },
+      ),
   );
 
   server.registerTool(

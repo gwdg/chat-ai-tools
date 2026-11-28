@@ -455,21 +455,25 @@ export function makeFakeState(): FakeExtensionState {
     marked: [],
   };
 
-  const push = (message: Omit<FakeMessage, "raw"> & { body: string }) => {
+  const push = (
+    message: Omit<FakeMessage, "raw"> & { body: string; raw?: string },
+  ) => {
     state.messages.push({
       ...message,
-      raw: [
-        `From: ${message.author}`,
-        `To: ${message.recipients.join(", ")}`,
-        `Subject: ${message.subject}`,
-        `Date: ${new Date(message.date).toUTCString()}`,
-        `Message-ID: <${message.headerMessageId}>`,
-        "MIME-Version: 1.0",
-        "Content-Type: text/plain; charset=UTF-8",
-        "X-Mozilla-Status: 0000",
-        "",
-        message.body,
-      ].join("\n"),
+      raw:
+        message.raw ??
+        [
+          `From: ${message.author}`,
+          `To: ${message.recipients.join(", ")}`,
+          `Subject: ${message.subject}`,
+          `Date: ${new Date(message.date).toUTCString()}`,
+          `Message-ID: <${message.headerMessageId}>`,
+          "MIME-Version: 1.0",
+          "Content-Type: text/plain; charset=UTF-8",
+          "X-Mozilla-Status: 0000",
+          "",
+          message.body,
+        ].join("\n"),
     });
   };
 
@@ -508,6 +512,30 @@ export function makeFakeState(): FakeExtensionState {
     flagged: false,
     folderId: localInbox,
     body: "Here is the plain text version of the project update.\n\nHere is the HTML version of the project update.",
+    raw: [
+      'From: Carol <carol@example.org>',
+      'To: Bob Example <bob@example.net>',
+      'Subject: Re: project update',
+      `Date: ${new Date("2024-01-03T09:15:00.000Z").toUTCString()}`,
+      'Message-ID: <msg-3@example.org>',
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="project-update-boundary"',
+      "X-Mozilla-Status: 0000",
+      "",
+      "--project-update-boundary",
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      "Here is the plain text version of the project update.",
+      "",
+      "Here is the HTML version of the project update.",
+      "--project-update-boundary",
+      'Content-Type: text/plain; charset=UTF-8; name="notes.txt"',
+      'Content-Disposition: attachment; filename="notes.txt"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from("attachment body from Carol\n").toString("base64"),
+      "--project-update-boundary--",
+    ].join("\n"),
   });
   push({
     id: "104",

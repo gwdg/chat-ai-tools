@@ -81,10 +81,44 @@ test("MCP server exposes extension-backed tools and creates drafts", async () =>
         name: "read_email",
         arguments: { id: listed.messages[0].id, includeHtml: true },
       }),
-    ) as { subject: string; text: string; read: boolean };
+    ) as {
+      subject: string;
+      text: string;
+      read: boolean;
+      attachments: Array<{
+        filename: string;
+        contentType: string;
+        size: number;
+        contentBase64?: string;
+      }>;
+    };
     assert.equal(message.subject, "Re: project update");
     assert.match(message.text, /plain text version/);
     assert.equal(message.read, true);
+    assert.equal(message.attachments.length, 1);
+    assert.equal(message.attachments[0].filename, "notes.txt");
+    assert.equal(message.attachments[0].contentBase64, undefined);
+
+    const messageWithAttachment = payload(
+      await connection.client.callTool({
+        name: "read_email",
+        arguments: { id: listed.messages[0].id, includeAttachments: true },
+      }),
+    ) as {
+      attachments: Array<{
+        filename: string;
+        contentBase64?: string;
+        contentEncoding?: string;
+      }>;
+    };
+    assert.equal(messageWithAttachment.attachments.length, 1);
+    assert.equal(messageWithAttachment.attachments[0].contentEncoding, "base64");
+    assert.equal(
+      Buffer.from(messageWithAttachment.attachments[0].contentBase64 ?? "", "base64").toString(
+        "utf8",
+      ),
+      "attachment body from Carol\n",
+    );
 
     const found = payload(
       await connection.client.callTool({

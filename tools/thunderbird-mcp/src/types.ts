@@ -81,6 +81,22 @@ export interface MessageSummary {
   extensionId?: string;
 }
 
+export type AttachmentOmissionReason =
+  | "too-large"
+  | "over-total-limit"
+  | "unavailable";
+
+export interface ParsedAttachment {
+  filename: string;
+  contentType: string;
+  size: number;
+  /** Present only when the caller asked for attachment content. */
+  contentBase64?: string;
+  contentEncoding?: "base64";
+  /** Why the content is missing even though it was requested. */
+  omitted?: AttachmentOmissionReason;
+}
+
 export interface ParsedMessage {
   id: string;
   folder: string;
@@ -99,11 +115,7 @@ export interface ParsedMessage {
   references: string[];
   text: string;
   html?: string;
-  attachments: Array<{
-    filename: string;
-    contentType: string;
-    size: number;
-  }>;
+  attachments: ParsedAttachment[];
   read: boolean;
   flagged: boolean;
   replied: boolean;
