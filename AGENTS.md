@@ -392,11 +392,15 @@ Its invariants:
 - **No tools for the model.** The LLM receives text and returns text or JSON.
   mAIld decides which MCP calls to make.
 - **Similar mail is read-only.** The transient sidebar category merges the
-  thread, same-sender mail, and a bounded subject-word search, excludes the open
-  message, and may include read mail. It lives only in memory. The category's
-  **Mark all read** uses the normal bulk path, so every message keeps its own
-  backup and Thunderbird confirmation; clicking a similar row opens the message
-  even when it is not in the unread list.
+  thread, same-sender mail, a bounded subject-word search, and a bounded body
+  search for a few distinctive words, excludes the open message, and may
+  include read mail. The body query skips quoted lines and subject words.
+  Reuse a thread that is already loaded and stop the broader searches once the
+  result limit is full. The category lives only in memory. Its checkboxes and
+  **Select similar messages** select the results for a bulk action; the
+  category's **Mark all read** uses the normal bulk path, so every message
+  keeps its own backup and Thunderbird confirmation. Clicking a similar row
+  opens the message even when it is not in the unread list.
 - **Failed AI triage stays visible without blocking.** Messages the model did
   not answer for keep their local rule cluster and also appear in the transient
   **AI triage failed** category, grouped locally by repeated sender, shared
@@ -430,6 +434,9 @@ Its invariants:
 - **The person profile is read-only.** `person_context` may call only
   `search_contacts`, `get_contact`, and `list_activities`. It must never call
   `log_activity` or `update_contact`; CRM writes stay in the CrmWindow flow.
+  The inline **CRM** card uses `crm_card_for`, which reads the contact and
+  `recent_context` only, and refreshes after a confirmed automatic or manual
+  write without reading the mail again.
   The inbox assistant may request `similar` or `crm` through a validated plan
   action, never a tool call. Neither action changes a flag, and an action must
   not be combined with a flag request. Every flag target is filtered against
