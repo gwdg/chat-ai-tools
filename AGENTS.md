@@ -545,6 +545,19 @@ Its invariants:
   updates on open apply only to non-mailing-list mail from an existing contact,
   skip messages that already have a CRM link, honor `crm.auto_update`, and still
   use the CRM server's native confirmation.
+- **Assessment values are local learning samples.** Each message shows urgency
+  (1–5), importance (1–5), whether it is addressed to the user, and the CRM
+  person importance (0–5). Slider changes append to `mail_signals`; the newest
+  sample per message wins. The sender address is stored only as an HMAC-SHA256
+  with the per-install `meta.mail_signal_salt`, never in clear text;
+  `features_json` keeps bounded local context (`maild/signals.py`) for later
+  pattern learning. Defaults derive from `TriageResult.priority`/`cluster` and
+  `addressed_directly`.
+- **CRM person importance is additive and confirmed.**
+  `custom_fields.maild_importance` carries the value and
+  `CrmService.set_importance` merges it into the existing custom fields before
+  `update_contact`, so the CRM server's native confirmation stays. A malformed
+  custom-field value aborts; never replace it with `{}`.
 - **Read state is reflected immediately.** A confirmed mark-read removes the
   message from the unread list and from the session-only Recently read undo
   box, whose Undo writes a backup and asks Thunderbird before marking it unread.

@@ -320,7 +320,7 @@ export class CrmStore {
     }
     const rows = this.page(
       `SELECT c.id, c.first_name, c.last_name, c.email, c.phone, c.title, c.owner,
-              c.company_id, co.name AS company_name, c.updated_at
+              c.company_id, c.custom_fields, co.name AS company_name, c.updated_at
          FROM contacts c
          LEFT JOIN companies co ON co.id = c.company_id
         WHERE ${where.join(" AND ")}
@@ -331,7 +331,10 @@ export class CrmStore {
       input.offset,
     );
     const paged = this.result(rows, input.limit, input.offset);
-    return { items: paged.rows, next_offset: paged.next };
+    return {
+      items: paged.rows.map((row) => this.contactView(row)),
+      next_offset: paged.next,
+    };
   }
 
   getContact(id: string): Row {

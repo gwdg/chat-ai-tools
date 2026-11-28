@@ -31,6 +31,7 @@ test("creates, searches, and deduplicates companies and contacts", () => {
         last_name: "Lovelace",
         email: "Ada@Acme.com",
         company_id: company.company.id,
+        custom_fields: { team: "research" },
       },
       meta,
     );
@@ -49,6 +50,7 @@ test("creates, searches, and deduplicates companies and contacts", () => {
     const found = store.searchContacts({ query: "ada" });
     assert.equal(found.items.length, 1);
     assert.equal(found.items[0].company_name, "Acme");
+    assert.deepEqual(found.items[0].custom_fields, { team: "research" });
     assert.equal(found.next_offset, null);
 
     assert.equal(store.searchCompanies({ query: "software" }).items.length, 1);
