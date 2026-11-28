@@ -444,8 +444,14 @@ Its invariants:
   affected widgets are updated; the backup may reuse a cached body (prior flags
   from the live summary) and the full reconcile is coalesced. The backup and
   native Thunderbird confirmation still happen before the flag changes.
-- **Untrusted text.** Mail, CRM values, and model output go to plain GTK labels.
-  Do not add markup or HTML rendering. Escape closing tags in prompts.
+- **Mail bodies use only the safe rich-text renderer.** `maild/richtext.py`
+  converts HTML and Markdown to escaped Pango markup for the body label; raw
+  HTML never goes to a web view. Only absolute `http`/`https` URLs become links,
+  the visible link text is always the URL (never the anchor title), and clicks
+  go through the system browser. Scripts, styles, forms, iframes, and remote
+  images are dropped, and size and depth are capped. CRM values, metadata, model
+  output, and all other untrusted text stay plain GTK text. Escape closing tags
+  in prompts.
 - **Local state.** The SQLite file is `0600` in a `0700` directory; backup files
   are `0600`. Never commit `mAIld/secrets/saia.json`.
 - **No secrets in logs.** Never log keys, tokens, message bodies, subjects, or

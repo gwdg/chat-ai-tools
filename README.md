@@ -545,8 +545,11 @@ subject or snippet says it is urgent or names a deadline. It reads every unread
 message in the selected folder by paging `list_emails`, marks a single row read
 with one click or Space, and offers a bottom-center inbox assistant that turns
 natural-language requests into a local selection, filter, or approved flag
-change. It never sends mail, and every write needs the app's approval plus the
-MCP server's native dialog.
+change. Message bodies render HTML and Markdown locally as escaped Pango markup;
+only absolute `http(s)` links are clickable, and they always show the URL
+itself, so an anchor title cannot hide its target. Scripts and remote images are
+not loaded. It never sends mail, and every write needs the app's approval plus
+the MCP server's native dialog.
 
 ```bash
 cd mAIld
