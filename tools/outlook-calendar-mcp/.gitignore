@@ -1,3 +1,7 @@
 node_modules/
 *.log
 .outlook-calendar-mcp.pid
+
+# Real credentials stay local; only the example config is committed.
+secrets/*
+!secrets/*.example.json

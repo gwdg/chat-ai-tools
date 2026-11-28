@@ -10,10 +10,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ActionApprovals } from "./approvals.mjs";
-import { loadConfig, summarizeConfig } from "./config.mjs";
+import { loadConfigForStartup, summarizeConfig } from "./config.mjs";
 import { createEwsClient } from "./ews.mjs";
+import { passwordFromEnvironment, promptForPassword } from "./password.mjs";
 
-export const SERVER_INFO = { name: "outlook-calendar-mcp", version: "0.1.0" };
+export const SERVER_INFO = { name: "outlook-calendar-mcp", version: "0.2.0" };
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const MAX_HTTP_BODY_BYTES = 1024 * 1024;
@@ -73,6 +74,71 @@ const TOOLS = [
         event_id: { type: "string", description: "event_id from list_events." },
       },
       required: ["event_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "find_free_busy",
+    description:
+      "Look up free/busy information for one or more people and suggest common meeting slots. Read-only. By default searches the next 7 days during 09:00-17:00 on weekdays in the configured timezone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        attendees: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: { type: "string", description: "Email address." },
+          description: "People whose calendars should be checked.",
+        },
+        include_self: {
+          type: "boolean",
+          description:
+            "Also check the configured mailbox. Default true.",
+        },
+        from: {
+          type: "string",
+          description: "Start of the search window as ISO-8601. Default now.",
+        },
+        to: {
+          type: "string",
+          description:
+            "End of the search window as ISO-8601. Default 7 days after from.",
+        },
+        duration_minutes: {
+          type: "integer",
+          minimum: 5,
+          maximum: 1440,
+          description: "Meeting length in minutes. Default 30.",
+        },
+        interval_minutes: {
+          type: "integer",
+          minimum: 5,
+          maximum: 120,
+          description: "Slot granularity in minutes. Default 30.",
+        },
+        workday_start: {
+          type: "string",
+          description:
+            "Earliest local start time as HH:MM in the configured timezone. Default 09:00.",
+        },
+        workday_end: {
+          type: "string",
+          description:
+            "Latest local end time as HH:MM or 24:00 in the configured timezone. Default 17:00.",
+        },
+        weekdays_only: {
+          type: "boolean",
+          description: "Skip Saturday and Sunday. Default true.",
+        },
+        max_results: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          description: "Maximum number of suggested slots. Default 10.",
+        },
+      },
+      required: ["attendees"],
       additionalProperties: false,
     },
   },
@@ -200,6 +266,71 @@ function fieldLines(values) {
 
 function addDays(date, days) {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+const MAX_FREE_BUSY_ATTENDEES = 50;
+const MAX_FREE_BUSY_WINDOW_MS = 42 * 24 * 60 * 60 * 1000;
+
+function freeBusyAttendees(value, ownEmail, includeSelf) {
+  if (!Array.isArray(value) || !value.length) {
+    throw new Error("attendees must be a non-empty array of email addresses.");
+  }
+  if (value.length > MAX_FREE_BUSY_ATTENDEES) {
+    throw new Error(
+      `attendees must contain at most ${MAX_FREE_BUSY_ATTENDEES} addresses.`,
+    );
+  }
+  const result = [];
+  const seen = new Set();
+  const add = (entry) => {
+    const email = typeof entry === "string" ? entry.trim() : "";
+    if (!email || !/^[^\s@]+@[^\s@]+$/.test(email)) {
+      throw new Error("attendees contains an invalid email address.");
+    }
+    const key = email.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(email);
+    }
+  };
+  if (includeSelf && ownEmail) add(ownEmail);
+  for (const entry of value) add(entry);
+  return result;
+}
+
+function freeBusyWindow(args) {
+  const from = args.from ? new Date(args.from) : new Date();
+  const to = args.to ? new Date(args.to) : addDays(from, 7);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    throw new Error("from and to must be valid ISO-8601 dates.");
+  }
+  if (to <= from) throw new Error("to must be after from.");
+  if (to.getTime() - from.getTime() > MAX_FREE_BUSY_WINDOW_MS) {
+    throw new Error("The free/busy window must be at most 42 days.");
+  }
+  return { from, to };
+}
+
+function optionalInteger(value, field, min, max, fallback) {
+  if (value === undefined) return fallback;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw new Error(`${field} must be an integer between ${min} and ${max}.`);
+  }
+  return number;
+}
+
+function optionalClock(value, field, fallback, allowEndOfDay = false) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a time like 09:00 or 17:00.`);
+  }
+  const text = value.trim();
+  if (allowEndOfDay && text === "24:00") return text;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text)) {
+    throw new Error(`${field} must be a time like 09:00 or 17:00.`);
+  }
+  return text;
 }
 
 function requireString(value, name, maxLength = 500) {
@@ -384,6 +515,89 @@ export function createOutlookCalendarServer({
         );
       }
 
+      if (name === "find_free_busy") {
+        rejectUnknown(
+          args,
+          new Set([
+            "attendees",
+            "include_self",
+            "from",
+            "to",
+            "duration_minutes",
+            "interval_minutes",
+            "workday_start",
+            "workday_end",
+            "weekdays_only",
+            "max_results",
+          ]),
+        );
+        if (
+          args.include_self !== undefined &&
+          typeof args.include_self !== "boolean"
+        ) {
+          throw new Error("include_self must be a boolean.");
+        }
+        if (
+          args.weekdays_only !== undefined &&
+          typeof args.weekdays_only !== "boolean"
+        ) {
+          throw new Error("weekdays_only must be a boolean.");
+        }
+        const includeSelf = args.include_self !== false;
+        const weekdaysOnly = args.weekdays_only !== false;
+        const attendees = freeBusyAttendees(
+          args.attendees,
+          includeSelf ? config.email : "",
+          includeSelf,
+        );
+        const { from, to } = freeBusyWindow(args);
+        const workdayStart = optionalClock(
+          args.workday_start,
+          "workday_start",
+          "09:00",
+        );
+        const workdayEnd = optionalClock(
+          args.workday_end,
+          "workday_end",
+          "17:00",
+          true,
+        );
+        if (workdayStart >= workdayEnd) {
+          throw new Error("workday_start must be before workday_end.");
+        }
+        return textResult(
+          await client.findFreeBusy({
+            attendees,
+            start: from.toISOString(),
+            end: to.toISOString(),
+            durationMinutes: optionalInteger(
+              args.duration_minutes,
+              "duration_minutes",
+              5,
+              1440,
+              30,
+            ),
+            intervalMinutes: optionalInteger(
+              args.interval_minutes,
+              "interval_minutes",
+              5,
+              120,
+              30,
+            ),
+            workdayStart,
+            workdayEnd,
+            weekdaysOnly,
+            maxResults: optionalInteger(
+              args.max_results,
+              "max_results",
+              1,
+              50,
+              10,
+            ),
+          }),
+        );
+      }
+
       if (name === "create_event") {
         rejectUnknown(
           args,
@@ -514,7 +728,7 @@ export function createOutlookCalendarServer({
             capabilities: { tools: {} },
             serverInfo: SERVER_INFO,
             instructions:
-              "Outlook/Exchange calendar access over EWS. Reading calendars and events is free. Creating meetings and responding to invitations requires native confirmation: Allow once, Allow for session, or Deny. Times are sent to Exchange as UTC. Date-only events are all-day and their end date is exclusive. Invitations are optional and follow the server configuration.",
+              "Outlook/Exchange calendar access over EWS. Reading calendars, events, and other people's free/busy information is free. Creating meetings and responding to invitations requires native confirmation: Allow once, Allow for session, or Deny. Times are sent to Exchange as UTC. Date-only events are all-day and their end date is exclusive. Invitations are optional and follow the server configuration. find_free_busy suggests common slots during local working hours by default.",
           };
         case "ping":
           return {};
@@ -761,9 +975,12 @@ function parseCliConfig(argv) {
   return "";
 }
 
-function loadConfigOrExit(configLocation) {
+async function loadConfigOrExit(configLocation) {
   try {
-    return loadConfig(configLocation);
+    return await loadConfigForStartup(configLocation, {
+      password: passwordFromEnvironment(),
+      promptPassword: promptForPassword,
+    });
   } catch (error) {
     console.error(
       `outlook-calendar-mcp: ${error instanceof Error ? error.message : error}`,
@@ -772,7 +989,7 @@ function loadConfigOrExit(configLocation) {
   }
 }
 
-function mainHttp(configLocation) {
+async function mainHttp(configLocation) {
   let host;
   try {
     host = assertLoopbackHost(process.env.HOST || "127.0.0.1");
@@ -792,7 +1009,7 @@ function mainHttp(configLocation) {
   );
   const token = (process.env.OUTLOOK_CALENDAR_TOKEN || "").trim();
 
-  const config = loadConfigOrExit(configLocation);
+  const config = await loadConfigOrExit(configLocation);
   const client = createEwsClient(config);
   const mcp = createOutlookCalendarServer({ client, config });
   const server = createHttpServer({ mcp, token, corsOrigins });
@@ -812,9 +1029,13 @@ function mainHttp(configLocation) {
     console.log("Use the following MCP endpoint in Chat AI:");
     console.log(`http://${displayHost}:${actualPort}/mcp`);
     console.log(`Outlook calendar config: ${config.configPath}`);
-    console.log(
-      `Authentication to Exchange: ${config.authType === "bearer" ? "Bearer access token" : "Basic"}`,
-    );
+    const authLabel =
+      config.authType === "bearer"
+        ? "Bearer access token"
+        : config.authType === "ntlm"
+          ? "NTLM"
+          : "Basic";
+    console.log(`Authentication to Exchange: ${authLabel}`);
     console.log(
       corsOrigins.length
         ? `CORS origins: ${corsOrigins.join(", ")}`
@@ -834,8 +1055,8 @@ function mainHttp(configLocation) {
   process.on("SIGTERM", shutdown);
 }
 
-function mainStdio(configLocation) {
-  const config = loadConfigOrExit(configLocation);
+async function mainStdio(configLocation) {
+  const config = await loadConfigOrExit(configLocation);
   const client = createEwsClient(config);
   const mcp = createOutlookCalendarServer({ client, config });
 
@@ -913,13 +1134,20 @@ function mainStdio(configLocation) {
   );
 }
 
-function main() {
+async function main() {
   const configLocation = parseCliConfig(process.argv.slice(2));
   const useHttp =
     process.argv.includes("--http") ||
     process.env.OUTLOOK_CALENDAR_TRANSPORT === "http";
-  if (useHttp) mainHttp(configLocation);
-  else mainStdio(configLocation);
+  if (useHttp) await mainHttp(configLocation);
+  else await mainStdio(configLocation);
+}
+
+function fail(error) {
+  console.error(
+    `outlook-calendar-mcp: ${error instanceof Error ? error.message : error}`,
+  );
+  process.exit(1);
 }
 
 function isMainModule() {
@@ -934,5 +1162,5 @@ function isMainModule() {
   }
 }
 
-if (process.env.MCP_SEA === "1") main();
-else if (isMainModule()) main();
+if (process.env.MCP_SEA === "1") main().catch(fail);
+else if (isMainModule()) main().catch(fail);

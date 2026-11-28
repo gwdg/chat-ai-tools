@@ -75,11 +75,25 @@ export function validateConfig(raw) {
   }
 
   const ewsUrl = assertAllowedEwsUrl(raw.ewsUrl);
+  const requestedAuthType = optionalNonEmpty(raw.authType).toLowerCase();
+  if (
+    requestedAuthType &&
+    !["basic", "ntlm", "bearer"].includes(requestedAuthType)
+  ) {
+    throw new Error("authType must be basic, ntlm, or bearer.");
+  }
   const accessToken = optionalNonEmpty(raw.accessToken);
+  if (accessToken && requestedAuthType && requestedAuthType !== "bearer") {
+    throw new Error("accessToken cannot be combined with authType basic or ntlm.");
+  }
+  if (requestedAuthType === "bearer" && !accessToken) {
+    throw new Error("accessToken is required for authType bearer.");
+  }
+  const authType = accessToken ? "bearer" : requestedAuthType || "basic";
   const username = optionalNonEmpty(raw.username);
   const password = optionalNonEmpty(raw.password);
 
-  if (!accessToken) {
+  if (authType !== "bearer") {
     if (!username) throw new Error("username is required without an accessToken.");
     if (!password) throw new Error("password is required without an accessToken.");
   }
@@ -96,10 +110,13 @@ export function validateConfig(raw) {
 
   return {
     ewsUrl,
-    authType: accessToken ? "bearer" : "basic",
-    username: accessToken ? "" : username,
-    password: accessToken ? "" : password,
+    authType,
+    username: authType === "bearer" ? "" : username,
+    password: authType === "bearer" ? "" : password,
     accessToken,
+    ntlmDomain: authType === "ntlm" ? optionalNonEmpty(raw.ntlmDomain) : "",
+    ntlmWorkstation:
+      authType === "ntlm" ? optionalNonEmpty(raw.ntlmWorkstation) : "",
     email: email.toLowerCase(),
     defaultCalendar: optionalNonEmpty(raw.defaultCalendar) || "calendar",
     timezone,
@@ -109,22 +126,53 @@ export function validateConfig(raw) {
   };
 }
 
-export function loadConfig(location) {
-  const configPath = resolveConfigPath(location);
+function readRawConfig(configPath) {
   if (!existsSync(configPath)) {
     throw new Error(
-      `Outlook calendar config not found: ${configPath}. Copy secrets/outlook-calendar.json.example and edit it.`,
+      `Outlook calendar config not found: ${configPath}. Copy secrets/outlook-calendar.example.json and edit it, or run make.`,
     );
   }
-  let raw;
   try {
-    raw = JSON.parse(readFileSync(configPath, "utf8"));
+    return JSON.parse(readFileSync(configPath, "utf8"));
   } catch (error) {
     throw new Error(
       `Could not parse Outlook calendar config ${configPath}: ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
+  }
+}
+
+export function loadConfig(location) {
+  const configPath = resolveConfigPath(location);
+  return { ...validateConfig(readRawConfig(configPath)), configPath };
+}
+
+/**
+ * Load the config for a server start. When the file has a username but no
+ * password (and no access token), a password supplied by the caller or an
+ * interactive prompt is used for this process only. Nothing is written back to
+ * disk.
+ */
+export async function loadConfigForStartup(
+  location,
+  { password = "", promptPassword } = {},
+) {
+  const configPath = resolveConfigPath(location);
+  const raw = readRawConfig(configPath);
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const useToken = optionalNonEmpty(raw.accessToken);
+    if (!useToken && !optionalNonEmpty(raw.password)) {
+      const provided = optionalNonEmpty(password);
+      if (provided) {
+        raw.password = provided;
+      } else if (typeof promptPassword === "function") {
+        raw.password = await promptPassword({
+          username: optionalNonEmpty(raw.username),
+          ewsUrl: typeof raw.ewsUrl === "string" ? raw.ewsUrl : "",
+        });
+      }
+    }
   }
   return { ...validateConfig(raw), configPath };
 }

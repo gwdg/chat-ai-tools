@@ -2,39 +2,68 @@
 
 A local [Model Context Protocol](https://modelcontextprotocol.io) server for
 **Outlook/Exchange on-premise calendars** over Exchange Web Services (EWS). It
-can list calendars and events, read event details, create meetings with invited
+can list calendars and events, read event details, look up free/busy for several
+people and suggest common meeting slots, create meetings with invited
 attendees, and accept/decline/tentatively accept meeting invitations.
 
 Reads are free. Every change opens a native confirmation dialog with **Allow
 once**, **Allow for session**, and **Deny**, like the other local MCP servers.
 Session approvals are kept in memory until the server stops.
 
+## Quick start with `make`
+
+The repository contains an example configuration for GWDG's Exchange endpoint.
+It stores the username but no password. On startup the server asks for the
+password on the terminal and keeps it in memory only.
+
+```bash
+make          # install dependencies, create secrets/outlook-calendar.json, start HTTP MCP
+make stdio    # same, but speak MCP over stdin/stdout
+make test     # run the test suite
+```
+
+`make` copies `secrets/outlook-calendar.example.json` to
+`secrets/outlook-calendar.json` the first time. The example points at:
+
+- EWS endpoint: `https://email.gwdg.de/EWS/Exchange.asmx`
+- Username and mailbox: `example@gwdg.de`
+
+The password prompt uses the controlling terminal (`/dev/tty` on Linux and
+macOS), so it still works in stdio mode where stdin/stdout are reserved for
+JSON-RPC. On Windows, or when a desktop MCP client launches the server without a
+terminal, set `OUTLOOK_CALENDAR_PASSWORD` to skip the prompt:
+
+```bash
+OUTLOOK_CALENDAR_PASSWORD='...' make
+```
+
+`make PASSWORD='...'` passes the password through as well. The password is
+never written to the config file, logs, or tool results.
+
 ## Requirements
 
 - Node.js 20 or newer.
 - An Exchange server with EWS enabled, reachable over HTTPS.
 - A mailbox address and credentials:
-  - Basic auth with a username and password, or
+  - Basic auth with a username and password,
+  - NTLM auth with a username and password (the GWDG example uses this), or
   - a Bearer access token (for Exchange Online or a gateway that accepts OAuth).
-- Exchange must allow the chosen authentication method over HTTPS. Node's
-  `fetch` does not implement NTLM, so NTLM-only on-premise servers need Basic
-  over HTTPS or a reverse proxy that accepts Basic/Bearer and speaks NTLM to
-  Exchange.
+- Exchange must allow the chosen authentication method over HTTPS.
 
 ## Configuration
 
 Copy the example and edit it:
 
 ```bash
-cp secrets/outlook-calendar.json.example secrets/outlook-calendar.json
+cp secrets/outlook-calendar.example.json secrets/outlook-calendar.json
 ```
 
 ```json
 {
-  "ewsUrl": "https://mail.example.com/EWS/Exchange.asmx",
-  "username": "DOMAIN\\your-user",
-  "password": "your-password",
-  "email": "you@example.com",
+  "ewsUrl": "https://email.gwdg.de/EWS/Exchange.asmx",
+  "authType": "ntlm",
+  "username": "example@gwdg.de",
+  "email": "example@gwdg.de",
   "defaultCalendar": "calendar",
   "timezone": "Europe/Berlin",
   "readOnly": false,
@@ -43,11 +72,21 @@ cp secrets/outlook-calendar.json.example secrets/outlook-calendar.json
 }
 ```
 
+`password` may be omitted. The server then uses
+`OUTLOOK_CALENDAR_PASSWORD` if it is set, otherwise it asks on the terminal at
+startup. The password is held in memory for the process lifetime and is never
+written back to the file. You can still put `"password": "..."` in the config
+if the server is started without a terminal and you do not want an environment
+variable.
+
 | Field | Meaning |
 |---|---|
 | `ewsUrl` | Absolute EWS endpoint. Must use `https`, except for localhost/127.0.0.1 testing. |
-| `username` / `password` | Basic auth credentials. Required unless `accessToken` is set. |
-| `accessToken` | Bearer token. When set, no Basic credentials are sent. |
+| `authType` | `basic`, `ntlm`, or `bearer`. Default `basic`; `bearer` requires `accessToken`. |
+| `username` / `password` | Basic or NTLM credentials. `password` is optional when it is supplied at startup. |
+| `accessToken` | Bearer token. When set, no Basic or NTLM credentials are sent. |
+| `ntlmDomain` | Optional NTLM domain. Leave empty for a UPN such as `user@gwdg.de`; `DOMAIN\user` usernames are split automatically. |
+| `ntlmWorkstation` | Optional NTLM workstation name. |
 | `email` | Your mailbox address. It becomes the organizer and is excluded from the attendee list. |
 | `defaultCalendar` | Calendar display name, EWS folder id, or the well-known name `calendar`. Default `calendar`. |
 | `timezone` | IANA timezone used for date-only all-day events. Default `Europe/Berlin`. |
@@ -56,8 +95,8 @@ cp secrets/outlook-calendar.json.example secrets/outlook-calendar.json
 | `timeoutMs` | EWS request timeout, 1000–120000 ms. Default 30000. |
 
 `OUTLOOK_CALENDAR_CONFIG` or `--config` overrides the config path. The config
-contains a password or token. It lives under `secrets/`, which is ignored by
-git. The server never logs or returns credentials.
+(and any password in it) lives under `secrets/`, which is ignored by git. The
+server never logs or returns credentials.
 
 ### Finding the EWS URL
 
@@ -79,29 +118,36 @@ Ways to confirm it:
 - Ask the mail administrator; many organizations disable EWS externally and
   require VPN.
 
-### Basic auth limitation
+### Authentication
 
-Node's built-in `fetch` supports Basic and Bearer auth, but **not NTLM or
-Kerberos**. If Exchange only accepts Integrated Windows Authentication, this
-server cannot sign in directly. Options:
+`authType` selects how the client signs in:
 
-- Enable Basic auth over HTTPS for this account/mailbox (often disabled by
-  default and may be restricted by policy).
-- Put a small reverse proxy in front of EWS that accepts Basic or Bearer and
-  authenticates to Exchange with NTLM/Kerberos.
-- Use an access token through a gateway or Exchange Online.
+- `basic` (default) uses HTTP Basic. It works only if Exchange offers Basic
+  over HTTPS.
+- `ntlm` uses an NTLM/NTLMv2 handshake through the `httpntlm` package. This is
+  what GWDG's `https://email.gwdg.de/EWS/Exchange.asmx` endpoint requires: it
+  advertises `Negotiate` and `NTLM`, not `Basic`. Set `username` to the UPN
+  (`user@gwdg.de`) and leave `ntlmDomain` empty, or set both `ntlmDomain` and a
+  short username if your server expects a domain account.
+- `bearer` uses an OAuth access token in `accessToken`.
 
-Basic auth sends the password with every request. Use HTTPS, a dedicated
-account, and an app password where your organization supports one.
+NTLM still sends reusable credentials, so use HTTPS and a dedicated account or
+app password where possible. Kerberos/Negotiate without a password is not
+implemented; use a Bearer token or an NTLM-capable gateway for that.
 
 ## Run
 
 ### HTTP
 
 ```bash
-cd tools/outlook-calendar-mcp
+make                      # from this repository, asks for the password
+```
+
+or directly:
+
+```bash
 npm install
-node server.mjs --http --config ../../secrets/outlook-calendar.json
+node server.mjs --http --config secrets/outlook-calendar.json
 ```
 
 - MCP endpoint: `POST http://127.0.0.1:8768/mcp`
@@ -124,10 +170,12 @@ Chat AI remote MCP configuration:
 ### stdio
 
 ```bash
-node server.mjs --config ../../secrets/outlook-calendar.json
+make stdio
+# or: node server.mjs --config secrets/outlook-calendar.json
 ```
 
-In stdio mode stdout is reserved for JSON-RPC; logs go to stderr.
+In stdio mode stdout is reserved for JSON-RPC; logs and the startup password
+prompt go to stderr / the controlling terminal.
 
 ## Tools
 
@@ -136,11 +184,32 @@ In stdio mode stdout is reserved for JSON-RPC; logs go to stderr.
 | `list_calendars` | List calendar folders under the mailbox root. |
 | `list_events` | List events in a time range; filter by calendar, text, and limit. |
 | `get_event` | Text body, attendees, organizer, change key, and your response. |
+| `find_free_busy` | Busy blocks and common meeting slots for several people. Read-only. |
 | `create_event` | Create a meeting and invite attendees. Confirmed. |
 | `respond_to_event` | Accept, tentatively accept, or decline an invitation. Confirmed. |
 
 All tool results are JSON text. Unknown arguments and invalid dates are
 rejected.
+
+### Find a common time
+
+```json
+{
+  "attendees": ["alice@example.com", "bob@example.com"],
+  "from": "2026-12-01T00:00:00Z",
+  "to": "2026-12-05T00:00:00Z",
+  "duration_minutes": 30,
+  "workday_start": "09:00",
+  "workday_end": "17:00",
+  "weekdays_only": true,
+  "max_results": 5
+}
+```
+
+Returns each person's busy blocks and common free slots. By default it also
+checks your own mailbox (`include_self: true`) and searches the next 7 days
+during 09:00–17:00 local time on weekdays. Free/busy visibility depends on
+Exchange permissions; private appointments appear only as busy blocks.
 
 ### Create a meeting
 
@@ -200,8 +269,11 @@ Choices:
 
 The dialog shows the meeting title, times, calendar, location, and attendees, or
 the invitation being answered. On Linux install `zenity` or `kdialog`; macOS
-uses `osascript`; Windows uses PowerShell/WinForms. The default button is
-**Deny**. If no dialog is available, the write fails closed.
+uses `osascript`; Windows uses PowerShell/WinForms. When no graphical display is
+available, Linux falls back to a prompt on the controlling terminal (`o` =
+allow once, `s` = allow for session, anything else = deny). The default is
+**Deny**. If neither a dialog nor a terminal is available, the write fails
+closed.
 
 ## Security and limitations
 
@@ -213,10 +285,14 @@ uses `osascript`; Windows uses PowerShell/WinForms. The default button is
 - All XML text and attribute values are escaped (`& < > " '`); control
   characters are removed.
 - Credentials go only to the configured `ewsUrl`. Redirects are refused.
-- Basic auth requires HTTPS except for loopback testing. Access tokens are sent
-  as `Authorization: Bearer`.
-- Only five tools exist. There is no delete, arbitrary update, attachment, or
-  free/busy tool, and no way to read other mailboxes.
+- Basic and NTLM require HTTPS except for loopback testing. Access tokens are
+  sent as `Authorization: Bearer`.
+- Six tools exist. There is no delete, arbitrary update, or attachment tool, and
+  no way to read the contents of other mailboxes. `find_free_busy` reads other
+  people's availability only as free/busy data.
+- Free/busy visibility depends on the Exchange organization's permissions.
+  Private appointments are reported as busy without details, and some
+  mailboxes may return no data at all.
 - `list_calendars` uses a shallow `FindFolder` under `msgfolderroot`, so it lists
   top-level calendar folders only; nested calendars may not appear. Pass a
   folder id directly to use one.
@@ -232,6 +308,7 @@ uses `osascript`; Windows uses PowerShell/WinForms. The default button is
 | Variable | Meaning |
 |---|---|
 | `OUTLOOK_CALENDAR_CONFIG` | Config path (default `./secrets/outlook-calendar.json`). |
+| `OUTLOOK_CALENDAR_PASSWORD` | Exchange password, used instead of the startup prompt. |
 | `OUTLOOK_CALENDAR_TRANSPORT` | `http` to use HTTP without `--http`. |
 | `OUTLOOK_CALENDAR_HTTP_PORT` | HTTP port (default `8768`). |
 | `OUTLOOK_CALENDAR_CORS_ORIGIN` | Comma-separated CORS origins or patterns. |
@@ -268,13 +345,15 @@ and add credentials.
 
 ## Manual testing
 
-1. Copy and edit `secrets/outlook-calendar.json`.
-2. Run `node server.mjs --http --config ../../secrets/outlook-calendar.json`.
+1. Copy and edit `secrets/outlook-calendar.json`, or run `make`.
+2. Run `node server.mjs --http --config secrets/outlook-calendar.json`.
 3. Check `curl http://127.0.0.1:8768/health` returns `{"ok":true}`.
 4. Call `initialize`, `tools/list`, and `list_calendars` through an MCP client or
    `curl`.
-5. Create a short test meeting with yourself as the only attendee and confirm
+5. Call `find_free_busy` with two colleagues and a short window; confirm the
+   busy blocks and suggested slots match Outlook.
+6. Create a short test meeting with yourself as the only attendee and confirm
    the native dialog. Verify it appears in Outlook.
-6. Answer a test invitation and verify the organizer sees the response.
-7. Set `"readOnly": true` and confirm both write tools are refused without a
+7. Answer a test invitation and verify the organizer sees the response.
+8. Set `"readOnly": true` and confirm both write tools are refused without a
    dialog.

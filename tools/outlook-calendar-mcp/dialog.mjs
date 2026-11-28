@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { createWriteStream, openSync } from "node:fs";
+import tty from "node:tty";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -151,6 +153,66 @@ async function windowsDialog(title, message) {
   }
 }
 
+// Fallback for headless Linux: ask on the controlling terminal. In stdio mode
+// stdin/stdout belong to JSON-RPC, so the prompt uses /dev/tty. There is no
+// automatic approval: an empty answer, Ctrl-C, or any unknown key denies.
+function terminalChoice(title, message) {
+  let input;
+  let output;
+  try {
+    input = new tty.ReadStream(openSync("/dev/tty", "r"));
+    output = createWriteStream(null, { fd: openSync("/dev/tty", "w") });
+  } catch {
+    throw new Error(
+      "No confirmation dialog is available. Install zenity or kdialog, or run the server from a terminal.",
+    );
+  }
+
+  output.write(`\n[${title}]\n${message}\n\n`);
+  output.write("Allow once [o], Allow for session [s], Deny [d]: ");
+
+  return new Promise((resolve, reject) => {
+    let value = "";
+    let settled = false;
+
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      input.setRawMode(false);
+      input.pause();
+      input.destroy();
+      output.write("\n");
+      output.end();
+      if (error) reject(error);
+      else if (value === "s") resolve("session");
+      else if (value === "o") resolve("once");
+      else resolve("deny");
+    };
+
+    input.setRawMode(true);
+    input.setEncoding("utf8");
+    input.on("data", (chunk) => {
+      for (const char of chunk) {
+        if (char === "\r" || char === "\n") {
+          finish();
+          return;
+        }
+        if (char === "\u0003" || char === "\u0004") {
+          finish();
+          return;
+        }
+        if (char === "\u007f" || char === "\b") {
+          value = value.slice(0, -1);
+          continue;
+        }
+        if (char >= " " && value.length < 32) value += char;
+      }
+    });
+    input.on("error", (error) => finish(error));
+    input.resume();
+  });
+}
+
 async function kdialogChoice(title, message) {
   try {
     const { stdout } = await execFileAsync(
@@ -185,6 +247,10 @@ async function kdialogChoice(title, message) {
 }
 
 async function linuxDialog(title, message) {
+  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return terminalChoice(title, message);
+  }
+
   try {
     const { stdout } = await execFileAsync(
       "zenity",
@@ -225,11 +291,7 @@ async function linuxDialog(title, message) {
     return await kdialogChoice(title, message);
   } catch (error) {
     if (error.killed || error.signal) throw timeoutError();
-    if (error.code === "ENOENT") {
-      throw new Error(
-        "No confirmation dialog is available. Install zenity or kdialog.",
-      );
-    }
+    if (error.code === "ENOENT") return terminalChoice(title, message);
     throw new Error(
       `Could not open the Linux confirmation dialog: ${error.message}`,
     );
