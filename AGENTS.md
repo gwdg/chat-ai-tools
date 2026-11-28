@@ -582,6 +582,21 @@ Its invariants:
   `triage.learn_from_corrections` disables it; `maild --rules` shows the rules
   and `maild --clear-corrections` removes the feedback. Nothing leaves the
   machine and no model is called.
+- **Local triage policy stays private.** `maild/policy.py` reads user-authored
+  rules from `~/.config/maild/local_rules.json` (or `triage.local_rules` /
+  `MAILD_LOCAL_RULES`), outside the repository. Real addresses, subjects, and
+  organization names must never be committed; the example uses `example.org`
+  only. The file is optional and written as `0600` in a `0700` directory; a
+  malformed file is logged by error type only and ignored. Precedence is manual
+  override > local policy > learned rules > CRM/direct-address signals >
+  deterministic rules > LLM. A policy `match` is an AND over sender globs,
+  domains, subject phrases, `to_me`, `cc_only`, mailing-list headers, and
+  attachments; a recipient test fails closed without `mail.user_email`.
+  Editing the file reclassifies cached mail on the next load.
+  `--suggest-local-rules` is read-only, calls no model, uses only sender
+  addresses and cluster names (never subjects or bodies), needs three messages
+  and a 75 % majority, and writes an inactive `local_rules.suggested.json` with
+  `0600` for review.
 - **Mark-read stays responsive.** The row leaves the list immediately and only
   affected widgets are updated; the backup may reuse a cached body (prior flags
   from the live summary) and the full reconcile is coalesced. The backup and
@@ -983,6 +998,9 @@ Environment overrides:
 - [ ] `mAIld` tests pass with `cd mAIld && make test`, and no AI consent is
       persisted across launches.
 - [ ] Every `mAIld` flag change writes a backup first or aborts.
+- [ ] `mAIld` local triage rules live outside the repository, are optional and
+      `0600`, never log their contents, and reclassify cached mail after an
+      edit; `--suggest-local-rules` is read-only and copies no subject or body.
 - [ ] `mAIld` temporary subfolders stay in memory, create no Thunderbird folder,
       call no model, and mark read through the normal bulk path.
 - [ ] `mAIld` shows green/amber/red MCP server dots, and the status probe uses a
