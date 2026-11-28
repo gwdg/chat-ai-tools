@@ -397,6 +397,21 @@ Its invariants:
   **Mark all read** uses the normal bulk path, so every message keeps its own
   backup and Thunderbird confirmation; clicking a similar row opens the message
   even when it is not in the unread list.
+- **Failed AI triage stays visible without blocking.** Messages the model did
+  not answer for keep their local rule cluster and also appear in the transient
+  **AI triage failed** category, grouped locally by repeated sender, shared
+  subject words, and Other. The grouping never calls a model and never replaces
+  a cluster. A persisted `llm_failed` marker makes the next load retry the AI;
+  a manual override is never retried. **Mark all read** uses the normal bulk
+  path with one backup and one Thunderbird confirmation per message.
+- **The thread parent owns the read expansion.** A conversation is ordered
+  locally oldest first; the earliest message is the thread start. The
+  **Conversation** list is a read-only view that opens any message in the
+  thread, including read replies.
+  Marking the thread start read also marks the unread replies, through the
+  in-app confirmation and the normal bulk path, so each message keeps its own
+  backup and native dialog. A reply, or a message without a loaded
+  conversation, marks only itself.
 - **The person profile is read-only.** `person_context` may call only
   `search_contacts`, `get_contact`, and `list_activities`. It must never call
   `log_activity` or `update_contact`; CRM writes stay in the CrmWindow flow.

@@ -548,8 +548,12 @@ natural-language requests into a local selection, filter, or approved flag
 change. Message bodies render HTML and Markdown locally as escaped Pango markup;
 only absolute `http(s)` links are clickable, and they always show the URL
 itself, so an anchor title cannot hide its target. Scripts and remote images are
-not loaded. It never sends mail, and every write needs the app's approval plus
-the MCP server's native dialog.
+not loaded. A message whose AI triage failed keeps its rule cluster and also
+appears in a temporary **AI triage failed** category, grouped locally by sender
+and subject; the next load retries the AI. Opening a message shows its
+conversation, and marking the thread start read also marks the unread replies,
+each with its own backup and native confirmation. It never sends mail, and every
+write needs the app's approval plus the MCP server's native dialog.
 
 ```bash
 cd mAIld
