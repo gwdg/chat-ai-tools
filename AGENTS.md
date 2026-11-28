@@ -445,6 +445,20 @@ Its invariants:
   normal editable `InviteWindow`; creating still goes through `create_event`
   and its native Allow once / Allow for session / Deny confirmation. Exchange
   sends the invitations; mAIld has no send path.
+- **Local tasks are persistent; calendar todos stay gated.** **Create task**
+  extracts a title from the cleaned subject, an optional explicit future due
+  date, the triage priority, the sender, and a bounded excerpt locally, and
+  stores the task in the SQLite `tasks` table. Extraction never calls a model
+  and never changes mail. Completing, reopening, or deleting a task changes only
+  local state; the tasks table and its `done`/`calendar_created` flags survive a
+  restart, and only one open task may exist per message. The **Tasks** window
+  opens a task's message only when it is already in the loaded list; it must not
+  search the rest of the mailbox. **Add todo** / **Add to calendar** builds an
+  all-day `create_event` entry with a `TODO:` title, an exclusive end date, no
+  attendees (so no invitation is sent), and a reminder, then still goes through
+  the Outlook calendar server's native confirmation. The calendar result is
+  remembered on the task (`calendar_created`, `calendar_event_id`). mAIld still
+  has no send path.
 - **Fail-closed backups.** Read/unread, answered/unanswered, priority changes,
   and draft-with-mark-answered write a local snapshot first. If backups are
   disabled or the snapshot cannot be written or indexed, abort the change.
@@ -881,6 +895,9 @@ Environment overrides:
       without writing anything until the calendar server confirms.
 - [ ] `mAIld` assistant flag changes touch only ids of the loaded inbox, and a
       misspelled or unsupported action cannot become a flag change.
+- [ ] `mAIld` tasks survive a restart, completing or deleting one changes no
+      mail, and an all-day calendar todo invites nobody and is written only
+      after the Outlook calendar server's native confirmation.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.
