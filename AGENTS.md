@@ -445,7 +445,15 @@ Its invariants:
 - **Appointment detection is local and the card is a preview.** On open,
   `maild/appointment.py` looks for a meeting word, a scheduling phrase, or an
   `.ics`/`text/calendar` attachment and asks whether the mail also names a date
-  or an explicit time range. It never calls a model or an MCP server. The card
+  or an explicit time range. It never calls a model or an MCP server. Detection
+  is conservative: the slot must sit in a paragraph that also asks for a
+  meeting, a suggestion needs body intent rather than only a subject,
+  quoted replies and the signature are ignored, and an unanchored deadline does
+  not become the slot. Cancellations, meeting notes/minutes, post-meeting
+  thank-yous, and calls for papers stay undetected unless a reschedule phrase
+  and a new slot are present; a past slot is history. The agenda prefers an
+  explicit agenda/topic block and excludes greetings, filler, quotes, and the
+  signature; an empty agenda is better than arbitrary body text. The card
   above the message shows the proposed title, time, location, invitees, and
   agenda; **Add to Outlook** appears for a confirmed slot and **Create new
   appointment and send invitation…** for a suggested meeting. Both open the
