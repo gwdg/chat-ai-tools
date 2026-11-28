@@ -430,10 +430,21 @@ Its invariants:
 - **The person profile is read-only.** `person_context` may call only
   `search_contacts`, `get_contact`, and `list_activities`. It must never call
   `log_activity` or `update_contact`; CRM writes stay in the CrmWindow flow.
-  The inbox assistant may request `similar`, `similar_read`, or `crm` through a
-  validated plan action, never a tool call. `similar_read` still goes through
-  the normal confirmation, and an action must not be combined with a flag
-  request.
+  The inbox assistant may request `similar` or `crm` through a validated plan
+  action, never a tool call. Neither action changes a flag, and an action must
+  not be combined with a flag request. Every flag target is filtered against
+  the ids of the loaded inbox (`assistant.known_only`), so the assistant can
+  never change mail outside the messages mAIld already shows.
+- **Appointment detection is local and the card is a preview.** On open,
+  `maild/appointment.py` looks for a meeting word, a scheduling phrase, or an
+  `.ics`/`text/calendar` attachment and asks whether the mail also names a date
+  or an explicit time range. It never calls a model or an MCP server. The card
+  above the message shows the proposed title, time, location, invitees, and
+  agenda; **Add to Outlook** appears for a confirmed slot and **Create new
+  appointment and send invitation…** for a suggested meeting. Both open the
+  normal editable `InviteWindow`; creating still goes through `create_event`
+  and its native Allow once / Allow for session / Deny confirmation. Exchange
+  sends the invitations; mAIld has no send path.
 - **Fail-closed backups.** Read/unread, answered/unanswered, priority changes,
   and draft-with-mark-answered write a local snapshot first. If backups are
   disabled or the snapshot cannot be written or indexed, abort the change.
@@ -864,6 +875,12 @@ Environment overrides:
 - [ ] `mAIld` Cancel stops a running operation at the next safe point, keeps
       every backup and confirmed write that already ran, and is insensitive
       when nothing is pending.
+- [ ] `mAIld` detects a local appointment without a model call, shows the card
+      with the proposed title, time, location, invitees, and agenda, and offers
+      **Add to Outlook** plus **Create new appointment and send invitation…**
+      without writing anything until the calendar server confirms.
+- [ ] `mAIld` assistant flag changes touch only ids of the loaded inbox, and a
+      misspelled or unsupported action cannot become a flag change.
 - [ ] Every new local tool has a Linux-buildable Windows installer under
       `build/windows/<tool>/`, or a documented reason why it cannot be packaged.
 - [ ] New Windows builds are wired into `build/windows/Makefile`.

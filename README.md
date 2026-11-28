@@ -559,11 +559,18 @@ and Outlook calendar MCP servers are reachable with the required tools (green),
 missing tools (amber), or unreachable (red); clicking them shows each server's
 URL, tool count, and last check time. Opening a message shows its conversation,
 and marking the thread start read also marks the unread replies, each with its
-own backup and native confirmation. The **Cancel** button next to **Run** stops
-a running load, search, or flag change at the next safe point; a cancelled bulk
-change keeps every message it already wrote, including its backup and native
-confirmation. It never sends mail, and every write needs the app's approval plus
-the MCP server's native dialog.
+own backup and native confirmation. The **Cancel** button next to **Run**
+stops a running load, search, or flag change at the next safe point; a
+cancelled bulk change keeps every message it already wrote, including its backup and native
+confirmation. Opening a message also runs local appointment detection with no
+model call: when the mail names a meeting and a date or time, a card above the
+body previews the title, time, location, invitees, and agenda with **Add to
+Outlook**; a suggested meeting also offers **Create new appointment and send
+invitation…** with a proposed agenda. Both open the editable invite dialog, and
+nothing is created until the Outlook calendar server confirms. The inbox
+assistant only changes flags on mail already loaded in mAIld. It never sends
+mail, and every write needs the app's approval plus the MCP server's native
+dialog.
 
 ```bash
 cd mAIld
