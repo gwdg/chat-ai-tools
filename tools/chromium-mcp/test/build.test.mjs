@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(here, "../scripts/build-extension.mjs");
 
-test("production build strips the development key and local origins", () => {
+test("production build strips the development key and uses configured origins", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "chromium-mcp-build-"));
   try {
     const out = path.join(dir, "extension");

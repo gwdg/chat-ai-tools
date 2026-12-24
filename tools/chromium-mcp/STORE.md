@@ -23,7 +23,12 @@ production origins:
 ```
 https://chat-ai.academiccloud.de/*
 https://*.chat-ai.academiccloud.de/*
+http://localhost/*
+http://127.0.0.1/*
 ```
+
+The localhost origins are kept for development/testing instances (Chrome match
+patterns ignore ports).
 
 For another deployment host, pass its origins as match patterns:
 

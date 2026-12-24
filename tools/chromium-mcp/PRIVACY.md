@@ -31,9 +31,10 @@ model. The extension itself does not transmit page content anywhere else.
 
 ## What the extension does not do
 
+- It does not collect, store, sell or transmit user data to the developer or any third party.
+- It does not have analytics, telemetry, advertising or a developer-operated server.
 - It does not read or control tabs that were not approved.
 - It does not access `chrome://`, `file:` or other non-http(s) pages.
-- It does not collect or sell personal data.
 - It does not use data for advertising, profiling or creditworthiness.
 - It does not load remote code.
 

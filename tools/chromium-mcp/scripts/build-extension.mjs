@@ -18,6 +18,10 @@ const extensionDir = path.resolve(here, "../extension");
 const DEFAULT_PROD_ORIGINS = [
   "https://chat-ai.academiccloud.de/*",
   "https://*.chat-ai.academiccloud.de/*",
+  // Development/test instances served on localhost; ports are ignored by
+  // Chrome match patterns.
+  "http://localhost/*",
+  "http://127.0.0.1/*",
 ];
 
 function parseArgs(argv) {
