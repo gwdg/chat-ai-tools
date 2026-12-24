@@ -77,6 +77,10 @@ interacting with tabs — with explicit per-tab user consent.
   session grants live in memory (`storage.session`) and are cleared when the
   browser closes.
 - `alarms`: reconnect the optional local relay after the service worker wakes.
+- `bookmarks`, `history`, `downloads`, `sessions`, `clipboardRead`, `clipboardWrite`:
+  opt-in browser-data and clipboard actions; each is a configurable action row in
+  the extension's permissions dialog (existing pages ask first by default), and
+  site rules can block sites or force confirmation.
 - `host_permissions` (`http://*/*`, `https://*/*`): the user can approve any
   ordinary web page they have open; the extension only touches a page after the
   user approves that tab and origin. Chrome-internal pages, `file:` URLs and

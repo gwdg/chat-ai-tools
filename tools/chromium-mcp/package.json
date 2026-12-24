@@ -1,6 +1,6 @@
 {
   "name": "chromium-mcp",
-  "version": "0.9.0",
+  "version": "0.95.0",
   "description": "Chromium browser-control extension with direct Chat AI access and a local MCP relay, with per-tab user consent",
   "type": "module",
   "main": "relay.mjs",

@@ -18,7 +18,10 @@ MCP client -- HTTP /mcp --> chromium-mcp relay --WebSocket--> Chromium extension
 
 Direct calls follow the per-action, per-page-category permissions Chat AI sends
 (Ask first / Allow / Never for existing pages and for self-created pages): by
-default existing pages ask first and self-created pages are allowed. The
+default existing pages ask first and self-created pages are allowed. Site rules
+(blocked sites / always ask), an audit log in the toolbar popup and a simple
+rate limit (120 direct requests per minute) are applied on top. `browser_status`
+is always allowed and is not configurable. The
 extension enforces them per tab; "Never" blocks the action, "Ask first" opens
 the extension confirmation window, "Allow" runs directly. The extension still
 has a strict mode in its options: when enabled it asks in the extension window
@@ -197,6 +200,16 @@ schemes) cannot be controlled.
 | `browser_activate_tab` | Switch to a tab |
 | `browser_close_tab` | Close a tab |
 | `browser_close_tabs` | Close several tabs, or every tab the assistant opened, each after approval |
+| `browser_extract` | Clean Markdown, selection, links, images or tables (optionally all frames) |
+| `browser_hover`, `browser_drag` | Hover or drag elements; `browser_press` supports modifier keys |
+| `browser_screenshot` | Viewport, element or stitched full-page screenshots |
+| `browser_upload_file` | Attach base64 data to a file input (site-dependent) |
+| `browser_clipboard` | Read or write the clipboard from an approved tab |
+| `browser_console`, `browser_network` | Captured console messages/errors, fetch/XHR requests and resource timings |
+| `browser_accessibility` | Simplified landmarks/headings/controls outline |
+| `browser_manage_tabs`, `browser_windows` | Pin/mute/duplicate tabs, move to a window; list/focus/create/close windows |
+| `browser_bookmarks`, `browser_search_history`, `browser_downloads`, `browser_recently_closed` | Bookmarks, history search, recent downloads and recently closed tabs (Chrome) |
+| `browser_extract` / `browser_wait_for` | `urlContains`, `textGone`/hidden states and frame extraction |
 | `browser_history` | Go back, forward, or reload |
 
 Actions use the page's DOM, not trusted OS-level input. Some sites may ignore

@@ -3,6 +3,7 @@ const detailElement = document.getElementById("detail");
 const toggleButton = document.getElementById("toggle");
 const settingsButton = document.getElementById("settings");
 const revokeButton = document.getElementById("revoke");
+const auditList = document.getElementById("audit");
 const directElement = document.getElementById("direct");
 
 const manifestInfo = chrome.runtime.getManifest();
@@ -68,9 +69,35 @@ function render(status) {
   }
 }
 
+async function refreshAudit() {
+  if (!auditList) return;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "audit-log" });
+    const log = Array.isArray(response?.log) ? response.log.slice(-6).reverse() : [];
+    auditList.replaceChildren();
+    if (!log.length) {
+      const item = document.createElement("li");
+      item.textContent = "No actions yet.";
+      auditList.appendChild(item);
+      return;
+    }
+    for (const entry of log) {
+      const item = document.createElement("li");
+      const time = new Date(entry.time).toLocaleTimeString();
+      item.textContent = `${time} · ${entry.tool} · ${entry.ok ? "ok" : "failed"}${
+        entry.error ? ` (${entry.error})` : ""
+      }`;
+      auditList.appendChild(item);
+    }
+  } catch {
+    // The audit list is best effort.
+  }
+}
+
 async function refresh() {
   const response = await chrome.runtime.sendMessage({ type: "status" });
   render(response?.status);
+  await refreshAudit();
 }
 
 toggleButton.addEventListener("click", async () => {

@@ -15,6 +15,11 @@ tools to open, read and interact with browser tabs.
 - **Extension settings** — the optional local relay address and token and the
   strict-mode option are stored in `chrome.storage.local` until the user changes
   them.
+- **Browser data actions** — bookmarks, history, downloads, clipboard and
+  recently-closed tabs are read or changed only when the model calls the
+  corresponding tool and the configured permission allows it. An in-memory audit
+  log (last 100 tool calls) is kept in `storage.session` and cleared with the
+  browser session.
 
 ## Where data goes
 

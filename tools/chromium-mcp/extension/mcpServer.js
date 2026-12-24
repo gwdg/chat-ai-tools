@@ -4,7 +4,7 @@
 
 import { normalizeNavigationUrl } from "./permissions.js";
 
-export const SERVER_INFO = { name: "chromium-mcp", version: "0.9" };
+export const SERVER_INFO = { name: "chromium-mcp", version: "0.95" };
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const TAB_ARG = {
@@ -252,6 +252,11 @@ export const TOOLS = [
           maximum: 20,
           description: "Repeat count. Default 1.",
         },
+        modifiers: {
+          type: "array",
+          items: { type: "string", enum: ["Alt", "Control", "Meta", "Shift"] },
+          description: "Modifier keys held during the key press.",
+        },
       },
       required: ["key"],
       additionalProperties: false,
@@ -308,6 +313,14 @@ export const TOOLS = [
           maximum: 120000,
           description: "Timeout. Default 30000.",
         },
+        urlContains: {
+          type: "string",
+          description: "Wait until the tab URL contains this substring.",
+        },
+        textGone: {
+          type: "string",
+          description: "Wait until this text is no longer in the page.",
+        },
       },
       additionalProperties: false,
     },
@@ -342,6 +355,14 @@ export const TOOLS = [
           type: "string",
           enum: ["png", "jpeg"],
           description: "Image format. Default png.",
+        },
+        fullPage: {
+          type: "boolean",
+          description: "Capture the full page by stitching viewports.",
+        },
+        selector: {
+          type: "string",
+          description: "Capture only the element matching this CSS selector.",
         },
       },
       additionalProperties: false,
@@ -400,6 +421,205 @@ export const TOOLS = [
           description: "History action. Default back.",
         },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_extract",
+    description:
+      "Extract readable content from an approved tab: cleaned Markdown, the current selection, links, images or tables.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        mode: {
+          type: "string",
+          enum: ["markdown", "selection", "links", "images", "tables"],
+          description: "Extraction mode. Default markdown.",
+        },
+        selector: { type: "string", description: "Optional CSS root selector." },
+        maxChars: { type: "integer", minimum: 1, maximum: 200000 },
+        allFrames: { type: "boolean", description: "Include sub-frames." },
+      },
+    },
+  },
+  {
+    name: "browser_hover",
+    description: "Move the pointer over an element on an approved tab to trigger hover menus or tooltips.",
+    inputSchema: {
+      type: "object",
+      properties: { tabId: TAB_ARG, ...ELEMENT_ARGS },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_drag",
+    description: "Simulate dragging one element onto another element with pointer and HTML5 drag events.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        from: {
+          type: "object",
+          properties: { id: { type: "string" }, selector: { type: "string" }, name: { type: "string" }, text: { type: "string" } },
+        },
+        to: {
+          type: "object",
+          properties: { id: { type: "string" }, selector: { type: "string" }, name: { type: "string" }, text: { type: "string" } },
+        },
+      },
+      required: ["from", "to"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_upload_file",
+    description:
+      "Attach a file to a file input on an approved tab using base64 content. May be rejected by some sites.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        ...ELEMENT_ARGS,
+        filename: { type: "string" },
+        mimeType: { type: "string" },
+        dataBase64: { type: "string", description: "File bytes, base64 encoded." },
+      },
+      required: ["filename", "dataBase64"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_clipboard",
+    description: "Read or write the system clipboard from an approved tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        action: { type: "string", enum: ["read", "write"] },
+        text: { type: "string", description: "Text to write." },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_console",
+    description:
+      "Read console messages and uncaught page errors captured on an approved tab. Console capture starts when this tool is first used on the tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        limit: { type: "integer", minimum: 1, maximum: 500 },
+        clear: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_network",
+    description: "List captured fetch/XHR requests and resource timing entries for an approved tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        limit: { type: "integer", minimum: 1, maximum: 500 },
+        clear: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_accessibility",
+    description: "Return a simplified accessibility outline (landmarks, headings, controls) of an approved tab.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        maxElements: { type: "integer", minimum: 1, maximum: 1000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_manage_tabs",
+    description:
+      "Pin, unpin, mute, unmute, duplicate or move an approved tab to a new window.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB_ARG,
+        action: {
+          type: "string",
+          enum: ["pin", "unpin", "mute", "unmute", "duplicate", "moveToNewWindow"],
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_windows",
+    description: "List, focus, create or close browser windows.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "focus", "create", "close"] },
+        windowId: { type: "integer" },
+        url: { type: "string" },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_bookmarks",
+    description: "List/search bookmarks or add a bookmark for the current page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "search", "add"] },
+        query: { type: "string" },
+        url: { type: "string" },
+        title: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_search_history",
+    description: "Search the browser history for matching pages.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_downloads",
+    description: "List recent browser downloads with filename, URL, state and size.",
+    inputSchema: {
+      type: "object",
+      properties: { limit: { type: "integer", minimum: 1, maximum: 100 } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_recently_closed",
+    description: "List or restore recently closed tabs/windows (Chrome/Chromium only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "restore"] },
+        sessionId: { type: "string" },
+      },
+      required: ["action"],
       additionalProperties: false,
     },
   },
@@ -556,6 +776,7 @@ export async function callTool(relay, name, args, context = {}) {
         tabId: args.tabId,
         key: args.key,
         times: clampInteger(args.times, 1, 1, 20),
+        modifiers: Array.isArray(args.modifiers) ? args.modifiers : [],
       });
       return textResult(
         `Pressed ${args.key}.\nURL: ${result.url}\nTitle: ${result.title}`,
@@ -580,6 +801,8 @@ export async function callTool(relay, name, args, context = {}) {
         selector: args.selector,
         text: args.text,
         state: args.state,
+        urlContains: args.urlContains,
+        textGone: args.textGone,
         timeoutMs: args.timeoutMs,
       });
       return textResult(
@@ -606,6 +829,8 @@ export async function callTool(relay, name, args, context = {}) {
       const result = await call("page.screenshot", {
         tabId: args.tabId,
         format: args.format,
+        fullPage: args.fullPage === true,
+        selector: args.selector,
       });
       return {
         content: [
@@ -660,6 +885,165 @@ export async function callTool(relay, name, args, context = {}) {
       return textResult(
         `${args.action || "back"} complete.\nURL: ${result.url}\nTitle: ${result.title}\nTab: ${result.tabId}`,
       );
+    }
+
+    if (name === "browser_extract") {
+      const result = await call("page.extract", {
+        tabId: args.tabId,
+        mode: args.mode,
+        selector: args.selector,
+        maxChars: clampInteger(args.maxChars, 20_000, 1, 200_000),
+        allFrames: args.allFrames === true,
+      });
+      const frames = Array.isArray(result.frames) ? result.frames : [];
+      if (args.mode === "tables" || args.mode === "links" || args.mode === "images") {
+        return textResult(JSON.stringify(frames, null, 2));
+      }
+      return textResult(
+        frames
+          .map((frame) => {
+            const header = `${frame.url || ""}\nTitle: ${frame.title || ""}`;
+            return `${header}\n\n${frame.text || ""}`;
+          })
+          .join("\n\n---\n\n"),
+      );
+    }
+
+    if (name === "browser_hover") {
+      const result = await call("page.hover", {
+        tabId: args.tabId,
+        id: args.id,
+        selector: args.selector,
+        name: args.name,
+        text: args.text,
+      });
+      return textResult(
+        `Hovered ${result.label || "element"}.\nURL: ${result.url}\nTitle: ${result.title}`,
+      );
+    }
+
+    if (name === "browser_drag") {
+      const result = await call("page.drag", {
+        tabId: args.tabId,
+        from: args.from || {},
+        to: args.to || {},
+      });
+      return textResult(
+        `Dragged ${result.from || "element"} to ${result.to || "target"}.\nURL: ${result.url}`,
+      );
+    }
+
+    if (name === "browser_upload_file") {
+      const result = await call("page.uploadFile", {
+        tabId: args.tabId,
+        id: args.id,
+        selector: args.selector,
+        name: args.name,
+        text: args.text,
+        filename: args.filename,
+        mimeType: args.mimeType,
+        dataBase64: args.dataBase64,
+      });
+      return textResult(`Attached ${result.filename} (${result.size} bytes).`);
+    }
+
+    if (name === "browser_clipboard") {
+      const result = await call("page.clipboard", {
+        tabId: args.tabId,
+        action: args.action,
+        text: args.text,
+      });
+      if (args.action === "read") {
+        return textResult(result.text || "");
+      }
+      return textResult("Clipboard updated.");
+    }
+
+    if (name === "browser_console") {
+      const result = await call("page.console", {
+        tabId: args.tabId,
+        limit: clampInteger(args.limit, 100, 1, 500),
+        clear: args.clear === true,
+      });
+      const logs = Array.isArray(result.logs) ? result.logs : [];
+      if (!logs.length) {
+        return textResult(
+          `No console messages captured for ${result.url}. Capture starts when the tool is first used on this tab.`,
+        );
+      }
+      return textResult(
+        logs
+          .map((entry) => `[${entry.type}] ${entry.message}${entry.source ? ` (${entry.source})` : ""}`)
+          .join("\n"),
+      );
+    }
+
+    if (name === "browser_network") {
+      const result = await call("page.network", {
+        tabId: args.tabId,
+        limit: clampInteger(args.limit, 100, 1, 500),
+        clear: args.clear === true,
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_accessibility") {
+      const result = await call("page.accessibility", {
+        tabId: args.tabId,
+        maxElements: clampInteger(args.maxElements, 200, 1, 1000),
+      });
+      return textResult(JSON.stringify(result.outline ?? [], null, 2));
+    }
+
+    if (name === "browser_manage_tabs") {
+      const result = await call("tabs.manage", {
+        tabId: args.tabId,
+        action: args.action,
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_windows") {
+      const result = await call("windows.manage", {
+        action: args.action,
+        windowId: args.windowId,
+        url: args.url,
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_bookmarks") {
+      const result = await call("bookmarks.manage", {
+        action: args.action,
+        query: args.query,
+        url: args.url,
+        title: args.title,
+        limit: clampInteger(args.limit, 20, 1, 200),
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_search_history") {
+      const result = await call("history.search", {
+        query: args.query,
+        limit: clampInteger(args.limit, 20, 1, 200),
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_downloads") {
+      const result = await call("downloads.list", {
+        limit: clampInteger(args.limit, 20, 1, 100),
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    }
+
+    if (name === "browser_recently_closed") {
+      const result = await call("sessions.manage", {
+        action: args.action,
+        sessionId: args.sessionId,
+      });
+      return textResult(JSON.stringify(result, null, 2));
     }
 
     return errorResult(`Unknown tool: ${name}`);
