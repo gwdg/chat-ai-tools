@@ -1,0 +1,15 @@
+{
+  "name": "firefox-mcp",
+  "version": "0.9.0",
+  "description": "Firefox browser-control extension for Chat AI, sharing the Chromium MCP browser tools with per-action permissions",
+  "type": "module",
+  "scripts": {
+    "build:extension": "node scripts/build-extension.mjs --out extension",
+    "build:prod": "node scripts/build-extension.mjs --out dist/store --prod --zip dist/firefox-mcp-extension.zip",
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}

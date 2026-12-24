@@ -21,7 +21,8 @@ configuration without copying the whole Chat AI front end.
 | `tools/thunderbird-mcp/` | Local Thunderbird MCP server + privileged extension; connection confirmation, optional per-action dialogs |
 | `tools/crm-mcp/` | Local-first CRM MCP server backed by SQLite; connection confirmation and audit log |
 | `tools/browser-mcp/` | Local MCP server for headless Chrome: open and read pages, click, type, scroll, and screenshot |
-| `tools/chromium-mcp/` | Chromium extension + local MCP relay for controlling the user's browser; connection confirmation and optional per-tab consent |
+| `tools/chromium-mcp/` | Chromium extension for controlling the user's browser: direct Chat AI access via `externally_connectable` (no relay), plus an optional local MCP relay; per-tab consent, store and enterprise packaging |
+| `tools/firefox-mcp/` | Firefox build of the browser-control extension: content-script direct bridge for Chat AI (Firefox has no `externally_connectable`), same tools and permissions as `chromium-mcp` |
 | `tools/calendar-mcp/` | CalDAV calendar MCP server; connection confirmation and optional per-change dialogs |
 | `tools/outlook-calendar-mcp/` | Outlook/Exchange EWS calendar MCP server; connection confirmation and optional per-change dialogs |
 | `mAIld/` | GTK4/libadwaita desktop mail assistant (nested repository; Python + PyGObject) |

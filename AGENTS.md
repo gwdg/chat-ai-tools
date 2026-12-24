@@ -39,7 +39,8 @@ chat-ai-tools/
 ├── tools/thunderbird-mcp/     Thunderbird MCP server + privileged extension
 ├── tools/crm-mcp/             Local-first CRM MCP server backed by SQLite
 ├── tools/browser-mcp/         Headless Chrome MCP server (puppeteer-core)
-├── tools/chromium-mcp/        Chromium extension + relay for controlling the user's browser
+├── tools/chromium-mcp/        Chromium extension for the user's browser (direct mode + optional MCP relay)
+├── tools/firefox-mcp/         Firefox extension build (content-script direct bridge, same tools/permissions)
 ├── tools/calendar-mcp/        CalDAV calendar MCP server with change confirmation
 ├── tools/outlook-calendar-mcp/ Outlook/Exchange EWS calendar MCP server with change confirmation
 ├── mAIld/                     GTK4/libadwaita desktop mail assistant (nested git repo)

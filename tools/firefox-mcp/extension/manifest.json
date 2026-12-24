@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "Chat AI Browser Control (MCP)",
+  "version": "0.9",
+  "description": "Lets Chat AI or a local MCP client control this Firefox browser, with per-action permissions.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser-control@chat-ai.gwdg.de",
+      "strict_min_version": "127.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat-ai.academiccloud.de/*",
+        "https://*.chat-ai.academiccloud.de/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Chat AI Browser Control",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
+}
