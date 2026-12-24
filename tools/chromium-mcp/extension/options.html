@@ -10,8 +10,11 @@
     <main class="card">
       <h1>Chat AI Browser Control</h1>
       <p class="intro">
-        This extension connects to a local MCP relay. The relay lets Chat AI ask
-        for browser access; you approve every tab in a confirmation window.
+        Chat AI can use the browser directly from the website when the page is
+        allowed in the extension manifest — no relay is needed. By default the
+        extension follows the per-action permissions Chat AI sends; switch on
+        strict mode below to ask in the extension for every tab access instead.
+        The optional relay below lets other local MCP clients connect as well.
       </p>
 
       <form id="form">
@@ -36,6 +39,14 @@
             spellcheck="false"
             placeholder="Only if the relay sets MCP_CHROMIUM_EXTENSION_TOKEN"
           />
+        </label>
+
+        <label class="checkbox-row">
+          <input id="strictConsent" name="strictConsent" type="checkbox" />
+          <span>
+            Strict mode: always ask in the extension for every tab access,
+            overriding the permissions Chat AI sends.
+          </span>
         </label>
 
         <div class="actions">

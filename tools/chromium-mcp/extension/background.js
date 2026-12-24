@@ -3,9 +3,11 @@ import {
   canAutoApproveTab,
   isControllableUrl,
   normalizeNavigationUrl,
+  originMatchesMatchPattern,
   originOf,
   tabGrantKey,
 } from "./permissions.js";
+import { createMcpHandler } from "./mcpServer.js";
 
 const DEFAULT_RELAY_URL = "ws://127.0.0.1:8766/extension";
 const CONFIRM_TIMEOUT_MS = 90_000;
@@ -18,7 +20,7 @@ const state = {
   relayVersion: null,
   modes: {
     suppressConsent: false,
-    autoApprove: true,
+    autoApprove: false,
     observe: false,
     observeDelayMs: 900,
   },
@@ -26,16 +28,41 @@ const state = {
 
 const mode = {
   suppressConsent: false,
-  autoApprove: true,
+  autoApprove: false,
   observe: false,
   observeDelayMs: 900,
 };
 
+// Direct (externally_connectable) calls always ask per tab, regardless of the
+// optional relay's consent settings. The marker is set by the direct transport
+// wrapper below and never taken from page input.
+const DIRECT_CONSENT_FLAG = "__chromiumMcpDirectConsent";
+const DIRECT_PERMISSIONS_FLAG = "__chromiumMcpDirectPermissions";
+
+async function strictDirectConsent() {
+  try {
+    const stored = await chrome.storage.local.get("strictConsent");
+    return stored.strictConsent === true;
+  } catch {
+    return false;
+  }
+}
+function directPolicyFor(permissions, managed) {
+  const value = managed
+    ? permissions?.selfCreated
+    : permissions?.existing;
+  if (value === "never" || value === "allow" || value === "ask") {
+    return value;
+  }
+  return managed ? "allow" : "ask";
+}
+
 let socket = null;
 let reconnectTimer = null;
 let reconnectDelay = 1000;
-let enabled = true;
+let enabled = false;
 let authRejected = false;
+let directAccessUsed = false;
 let commandChain = Promise.resolve();
 
 const pendingConfirmations = new Map();
@@ -71,6 +98,7 @@ function statusPayload() {
     relayVersion: state.relayVersion,
     version: VERSION,
     modes: { ...mode },
+    direct: true,
   };
 }
 
@@ -111,7 +139,10 @@ async function getSettings() {
         ? stored.relayUrl.trim()
         : DEFAULT_RELAY_URL,
     token: typeof stored.extensionToken === "string" ? stored.extensionToken : "",
-    enabled: stored.enabled !== false,
+    // The relay is optional: direct access through externally_connectable
+    // works without it. Only connect after the user saved the options or
+    // pressed Connect in the popup.
+    enabled: stored.enabled === true,
   };
 }
 
@@ -411,7 +442,7 @@ async function resolveConfirmation(id, choice, reason) {
   void showNextConfirmation();
 }
 
-function requestAccess(tabId, purpose, urlOverride) {
+function requestAccess(tabId, purpose, urlOverride, requireConsent = false, directPermissions = null, categoryOverride = null) {
   return (async () => {
     let tab;
     try {
@@ -429,22 +460,44 @@ function requestAccess(tabId, purpose, urlOverride) {
     }
 
     const key = tabGrantKey(tabId, url);
-    if (mode.autoApprove) {
-      return { tab, origin, key, choice: "auto" };
-    }
-    if (
-      canAutoApproveTab({
-        suppressConsent: mode.suppressConsent,
-        managed: await isManagedTab(tabId),
-      })
-    ) {
-      return { tab, origin, key, choice: "managed" };
+    if (requireConsent) {
+      // Direct calls follow the permissions Chat AI transmits. Only an
+      // explicit strict mode in the extension overrides them with a per-tab
+      // window, like the relay always did.
+      const strict = await strictDirectConsent();
+      const managed =
+        categoryOverride === "self-created"
+          ? true
+          : await isManagedTab(tabId);
+      const policy = directPolicyFor(directPermissions, managed);
+      if (policy === "never") {
+        throw new Error(
+          `The browser extension is not allowed to perform this action on ${
+            managed ? "self-created pages" : "existing pages"
+          }.`,
+        );
+      }
+      if (!strict && policy === "allow") {
+        return { tab, origin, key, choice: "auto" };
+      }
+    } else {
+      if (mode.autoApprove) {
+        return { tab, origin, key, choice: "auto" };
+      }
+      if (
+        canAutoApproveTab({
+          suppressConsent: mode.suppressConsent,
+          managed: await isManagedTab(tabId),
+        })
+      ) {
+        return { tab, origin, key, choice: "managed" };
+      }
     }
     if (await hasSessionGrant(key)) {
       return { tab, origin, key, choice: "session" };
     }
 
-    return await new Promise((resolve, reject) => {
+    const decision = await new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
       pendingConfirmations.set(id, {
         id,
@@ -461,6 +514,15 @@ function requestAccess(tabId, purpose, urlOverride) {
       confirmationQueue.push(id);
       void showNextConfirmation();
     });
+    // The confirmation promise resolves with the decision only; callers such as
+    // tabs.activate need the fresh tab (windowId/title/url) after approval.
+    let confirmedTab = tab;
+    try {
+      confirmedTab = await chrome.tabs.get(tabId);
+    } catch {
+      // Keep the snapshot taken before the confirmation.
+    }
+    return { tab: confirmedTab, ...decision };
   })();
 }
 
@@ -504,7 +566,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.tabs.onCreated.addListener(async (tab) => {
-  if (!mode.suppressConsent || !Number.isInteger(tab.id)) return;
+  if (!(mode.suppressConsent || directAccessUsed) || !Number.isInteger(tab.id)) {
+    return;
+  }
   if (Number.isInteger(tab.openerTabId) && (await isManagedTab(tab.openerTabId))) {
     await markManagedTab(tab.id);
   }
@@ -512,6 +576,21 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
+
+  // Firefox has no externally_connectable: the content script on an allowed
+  // Chat AI origin forwards page messages through this internal bridge.
+  if (message?.type === "direct-bridge") {
+    const origin = externalSenderOrigin(sender);
+    if (!origin || !manifestAllowsContentScriptOrigin(origin)) {
+      sendResponse({
+        ok: false,
+        error: "This page is not allowed to control the browser extension.",
+      });
+      return false;
+    }
+    void handleDirectMessage(message.message).then(sendResponse);
+    return true;
+  }
 
   if (message?.type === "status") {
     sendResponse({ ok: true, status: statusPayload() });
@@ -1320,7 +1399,25 @@ async function ensureAccess(params, purpose, urlOverride) {
     : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))
         .at(0)?.id;
   if (!Number.isInteger(tabId)) throw new Error("No active tab found.");
-  const access = await requestAccess(tabId, purpose, urlOverride);
+  const access = await requestAccess(
+    tabId,
+    purpose,
+    urlOverride,
+    params[DIRECT_CONSENT_FLAG] === true,
+    params[DIRECT_PERMISSIONS_FLAG] || null,
+  );
+  // A confirmation window can stay open while the page navigates. Without an
+  // explicit destination URL the approved origin must still be the current one.
+  if (!urlOverride) {
+    const current = await chrome.tabs.get(tabId);
+    const currentUrl = current.url || current.pendingUrl || "";
+    if (originOf(currentUrl) !== access.origin) {
+      throw new Error(
+        "The tab navigated to another site after it was approved. Ask again.",
+      );
+    }
+    access.tab = current;
+  }
   return { tabId, ...access };
 }
 
@@ -1346,21 +1443,33 @@ const handlers = {
     });
   },
 
-  async "tabs.list"() {
+  async "tabs.list"(params = {}) {
     const tabs = await chrome.tabs.query({});
     const grants = await sessionGrants();
     const managed = await managedTabIds();
+    const directCall = params[DIRECT_CONSENT_FLAG] === true;
+    const strict = directCall ? await strictDirectConsent() : false;
+    const permissions = params[DIRECT_PERMISSIONS_FLAG] || {};
     return tabs.map((tab) => {
       const url = tab.url || tab.pendingUrl || "";
       const key = tabGrantKey(tab.id, url);
-      const granted = Boolean(key && grants[key]) || managed.has(tab.id);
+      const controllable = isControllableUrl(url);
+      const managedTab = managed.has(tab.id);
+      const policy = directCall
+        ? directPolicyFor(permissions, managedTab)
+        : null;
+      const directAllowed =
+        directCall && !strict && controllable && policy === "allow";
+      const granted =
+        Boolean(key && grants[key]) ||
+        (directCall ? directAllowed : managedTab);
       return {
         id: tab.id,
         windowId: tab.windowId,
         active: tab.active,
         granted,
-        managed: managed.has(tab.id),
-        restricted: !isControllableUrl(url),
+        managed: managedTab,
+        restricted: !controllable,
         ...(granted ? { title: tab.title || "", url } : {}),
       };
     });
@@ -1382,6 +1491,39 @@ const handlers = {
     return { closed: tabId };
   },
 
+  async "tabs.close"(params) {
+    const requested = Array.isArray(params.tabIds)
+      ? params.tabIds.filter((id) => Number.isInteger(id))
+      : [];
+    let tabIds = [...new Set(requested)];
+    if (params.openedByAssistant === true) {
+      const managed = [...(await managedTabIds())];
+      tabIds = [...new Set([...tabIds, ...managed])];
+    }
+    if (!tabIds.length) throw new Error("No tabs to close.");
+    const closed = [];
+    const failed = [];
+    for (const tabId of tabIds) {
+      try {
+        await ensureAccess(
+          { ...params, tabId },
+          "close this tab",
+        );
+        await chrome.tabs.remove(tabId);
+        closed.push(tabId);
+      } catch (error) {
+        failed.push({
+          tabId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (!closed.length && failed.length) {
+      throw new Error(failed.map((item) => `Tab ${item.tabId}: ${item.error}`).join("; "));
+    }
+    return { closed, failed };
+  },
+
   async "page.open"(params) {
     const url = normalizeNavigationUrl(params.url);
     const timeoutMs = Math.min(
@@ -1398,7 +1540,10 @@ const handlers = {
       tab = await waitForTab(tabId, timeoutMs);
     } else if (params.newTab === false) {
       const { tabId } = await ensureAccess(
-        {},
+        {
+          [DIRECT_CONSENT_FLAG]: params[DIRECT_CONSENT_FLAG] === true,
+          [DIRECT_PERMISSIONS_FLAG]: params[DIRECT_PERMISSIONS_FLAG] || null,
+        },
         "open a page in this tab",
         url,
       );
@@ -1409,7 +1554,14 @@ const handlers = {
       tab = await chrome.tabs.create({ url, active: true });
       await markManagedTab(tab.id);
       try {
-        await requestAccess(tab.id, "access the newly opened tab", url);
+        await requestAccess(
+          tab.id,
+          "access the newly opened tab",
+          url,
+          params[DIRECT_CONSENT_FLAG] === true,
+          params[DIRECT_PERMISSIONS_FLAG] || null,
+          "self-created",
+        );
       } catch (error) {
         await unmarkManagedTab(tab.id);
         await chrome.tabs.remove(tab.id).catch(() => undefined);
@@ -1963,12 +2115,16 @@ const handlers = {
   },
 };
 
+async function executeCommand(method, params = {}) {
+  const handler = handlers[method];
+  if (!handler) throw new Error(`Unknown browser method: ${method}`);
+  return await handler(params);
+}
+
 async function handleCommand(message) {
   const { id, method, params = {} } = message;
   try {
-    const handler = handlers[method];
-    if (!handler) throw new Error(`Unknown browser method: ${method}`);
-    const result = await handler(params);
+    const result = await executeCommand(method, params);
     send({ type: "result", id, ok: true, result });
   } catch (error) {
     send({
@@ -1978,6 +2134,106 @@ async function handleCommand(message) {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+// Direct mode: allowed web pages (externally_connectable) talk to the same
+// handlers over chrome.runtime messaging, without a local relay process.
+const directMcp = createMcpHandler({
+  async call(method, params = {}, context = {}) {
+    return await executeCommand(method, {
+      ...params,
+      [DIRECT_CONSENT_FLAG]: true,
+      [DIRECT_PERMISSIONS_FLAG]: context?.permissions || {},
+    });
+  },
+  status() {
+    return {
+      connected: true,
+      version: VERSION,
+      connectedAt: null,
+      origin: "direct",
+      modes: { ...mode },
+      direct: true,
+    };
+  },
+});
+
+function manifestAllowsOrigin(origin) {
+  const matches =
+    chrome.runtime.getManifest().externally_connectable?.matches ?? [];
+  return matches.some((pattern) => originMatchesMatchPattern(pattern, origin));
+}
+
+function manifestAllowsContentScriptOrigin(origin) {
+  const scripts = chrome.runtime.getManifest().content_scripts ?? [];
+  return scripts.some((group) =>
+    (group.matches ?? []).some((pattern) =>
+      originMatchesMatchPattern(pattern, origin),
+    ),
+  );
+}
+
+function externalSenderOrigin(sender) {
+  if (typeof sender?.origin === "string" && sender.origin) return sender.origin;
+  if (typeof sender?.url !== "string" || !sender.url) return null;
+  try {
+    return new URL(sender.url).origin;
+  } catch {
+    return null;
+  }
+}
+
+async function handleDirectMessage(message) {
+  if (message?.type === "ping" || message?.type === "keepalive") {
+    return { ok: true, direct: true, status: statusPayload() };
+  }
+  if (message?.type === "mcp") {
+    directAccessUsed = true;
+    const method = String(message.method || "");
+    const params =
+      message.params && typeof message.params === "object"
+        ? message.params
+        : {};
+    const permissions =
+      message.permissions && typeof message.permissions === "object"
+        ? message.permissions
+        : {};
+    try {
+      const result = await directMcp.handle(method, params, { permissions });
+      return { ok: true, result };
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: Number.isFinite(error?.code) ? error.code : -32603,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  }
+  return { ok: false, error: "Unsupported external message." };
+}
+
+if (chrome.runtime.onMessageExternal) {
+  chrome.runtime.onMessageExternal.addListener(
+    (message, sender, sendResponse) => {
+      const origin = externalSenderOrigin(sender);
+      // The manifest already restricts who can reach this listener; checking the
+      // sender origin again keeps a future manifest edit from opening the browser
+      // to every site.
+      if (!origin || !manifestAllowsOrigin(origin)) {
+        sendResponse({
+          ok: false,
+          error: "This page is not allowed to control the browser extension.",
+        });
+        return false;
+      }
+      // Keep the message channel open while the tool (and a confirmation
+      // window) is running.
+      void handleDirectMessage(message).then(sendResponse);
+      return true;
+    },
+  );
 }
 
 const RECONNECT_ALARM = "chromium-mcp-reconnect";

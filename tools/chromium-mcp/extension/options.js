@@ -3,6 +3,7 @@ const relayUrlInput = document.getElementById("relayUrl");
 const tokenInput = document.getElementById("extensionToken");
 const statusElement = document.getElementById("status");
 const disconnectButton = document.getElementById("disconnect");
+const strictConsentInput = document.getElementById("strictConsent");
 
 function modeSuffix(status) {
   const parts = [];
@@ -21,11 +22,11 @@ function renderStatus(status) {
   } else if (status.connection === "connecting") {
     statusElement.textContent = `Connecting to ${status.relayUrl || "the relay"}…`;
   } else if (status.connection === "disabled") {
-    statusElement.textContent = "Disconnected. Save and connect to enable.";
+    statusElement.textContent = "Relay disconnected (optional). Direct Chat AI access still works on allowed pages.";
   } else if (status.connection === "error") {
     statusElement.textContent = `Error: ${status.error || "connection failed"}`;
   } else {
-    statusElement.textContent = "Disconnected";
+    statusElement.textContent = "Relay disconnected (optional)";
   }
 }
 
@@ -38,9 +39,11 @@ async function load() {
   const stored = await chrome.storage.local.get([
     "relayUrl",
     "extensionToken",
+    "strictConsent",
   ]);
   relayUrlInput.value = stored.relayUrl || "ws://127.0.0.1:8766/extension";
   tokenInput.value = stored.extensionToken || "";
+  if (strictConsentInput) strictConsentInput.checked = stored.strictConsent === true;
   await refreshStatus();
 }
 
@@ -54,11 +57,18 @@ form.addEventListener("submit", async (event) => {
   await chrome.storage.local.set({
     relayUrl,
     extensionToken: tokenInput.value.trim(),
+    strictConsent: strictConsentInput?.checked === true,
     enabled: true,
   });
   await chrome.runtime.sendMessage({ type: "reconnect" });
   statusElement.textContent = "Saved. Connecting…";
   setTimeout(refreshStatus, 500);
+});
+
+strictConsentInput?.addEventListener("change", async () => {
+  await chrome.storage.local.set({
+    strictConsent: strictConsentInput.checked === true,
+  });
 });
 
 disconnectButton.addEventListener("click", async () => {

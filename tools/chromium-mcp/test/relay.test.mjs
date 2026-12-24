@@ -14,6 +14,7 @@ import {
 import {
   canAutoApproveTab,
   normalizeNavigationUrl,
+  originMatchesMatchPattern,
   originOf,
   tabGrantKey,
 } from "../extension/permissions.js";
@@ -143,6 +144,35 @@ test("normalizes URLs and builds tab grant keys", () => {
     canAutoApproveTab({ suppressConsent: false, managed: true }),
     false,
   );
+  assert.equal(
+    originMatchesMatchPattern(
+      "https://chat-ai.academiccloud.de/*",
+      "https://chat-ai.academiccloud.de",
+    ),
+    true,
+  );
+  assert.equal(
+    originMatchesMatchPattern(
+      "https://*.chat-ai.academiccloud.de/*",
+      "https://beta.chat-ai.academiccloud.de",
+    ),
+    true,
+  );
+  assert.equal(
+    originMatchesMatchPattern(
+      "https://chat-ai.academiccloud.de/*",
+      "https://chat-ai.academiccloud.de.evil.example",
+    ),
+    false,
+  );
+  assert.equal(
+    originMatchesMatchPattern("http://localhost/*", "http://localhost:8080"),
+    true,
+  );
+  assert.equal(
+    originMatchesMatchPattern("https://chat-ai.academiccloud.de/*", "http://chat-ai.academiccloud.de"),
+    false,
+  );
 });
 
 test("advertises browser tools and formats calls", async () => {
@@ -178,6 +208,9 @@ test("advertises browser tools and formats calls", async () => {
       }
       if (method === "page.fill") {
         return { filled: 2, submitted: true, tabId: 1 };
+      }
+      if (method === "tabs.close") {
+        return { closed: [1, 2], failed: [] };
       }
       return { method, params };
     },
@@ -237,6 +270,12 @@ test("advertises browser tools and formats calls", async () => {
     },
   });
   assert.match(filled.content[0].text, /Filled 2 form field/);
+
+  const closed = await mcp.handle("tools/call", {
+    name: "browser_close_tabs",
+    arguments: { openedByAssistant: true },
+  });
+  assert.match(closed.content[0].text, /Closed 2 tab/);
 
   const unknown = await mcp.handle("tools/call", {
     name: "browser_nope",

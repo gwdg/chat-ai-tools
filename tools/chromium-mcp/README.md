@@ -1,36 +1,59 @@
 # Chromium MCP browser control
 
-## Confirmation policy
-
-Every new application connection is confirmed once in the extension. After the
-user allows it, that client can control tabs for the rest of the session; a
-denied connection is refused. By default tab consent is disabled. Start the
-relay with `--ask-confirmation` or set
-`CHAT_AI_TOOLS_CONFIRMATION=true` to add the per-tab Allow once / Allow for
-session / Deny window as an optional stricter mode.
-
-A Chromium extension plus a local MCP relay that lets Chat AI control the
-browser you are already using. Every new application connection is confirmed
-in the extension. With `--ask-confirmation`, the extension also shows a
-confirmation window for every tab it is asked to access; you can allow once,
-allow for the rest of the browser session, or deny.
+A Chromium extension that lets Chat AI control the browser you are already
+using. There are two ways to connect it:
 
 ```
-MCP client (Chat AI) -- HTTP /mcp --> chromium-mcp relay
-                                         ^
-                                         | WebSocket
-                                         |
-                              Chromium extension -- chrome.* APIs --> tabs
+Chat AI page -- chrome.runtime messaging (externally_connectable) -->
+                                                     Chromium extension --> tabs
+
+MCP client -- HTTP /mcp --> chromium-mcp relay --WebSocket--> Chromium extension --> tabs
 ```
 
-The relay is local-only. The extension connects out to it; nothing is exposed to
-the internet.
+- **Direct mode (recommended for Chat AI):** the web app talks to the installed
+  extension through `externally_connectable`; no relay process or local port is
+  needed. This is the mode the Chrome Web Store package uses.
+- **Relay mode:** a local Node relay exposes the same tools as an MCP server for
+  any MCP client, and optionally drives the extension over a WebSocket.
+
+Direct calls follow the per-action, per-page-category permissions Chat AI sends
+(Ask first / Allow / Never for existing pages and for self-created pages): by
+default existing pages ask first and self-created pages are allowed. The
+extension enforces them per tab; "Never" blocks the action, "Ask first" opens
+the extension confirmation window, "Allow" runs directly. The extension still
+has a strict mode in its options: when enabled it asks in the extension window
+for every tab (Allow once / Allow for session / Deny), overriding Allow/Ask. Session grants live in memory and are cleared when the browser
+closes. In relay mode every new application connection is confirmed; per-tab
+confirmation is on with `--ask-confirmation` (or
+`CHAT_AI_TOOLS_CONFIRMATION=true`) and off by default for backwards
+compatibility.
+
+## Direct mode in Chat AI
+
+1. Install the extension (store package or the unpacked `extension/` folder; see
+   [STORE.md](STORE.md) for publishing and enterprise force-install).
+2. In the Chat AI deployment's `secrets/front.json`, set
+   `"chromiumMcpExtensionId"` to the extension id (for the unpacked dev build:
+   `bknpgnjodjmejhlbenhmppbhkbfcglfo`). For a custom host, build the extension
+   with that origin in `externally_connectable`.
+3. Open **Settings → MCP Servers → Add**; when the extension is detected the
+   dialog offers **Add browser extension**. Save it, then enable MCP tools in a
+   chat as usual.
+4. Chat AI's extension dialog configures per-action permissions (Ask / Allow /
+   Never) and the self-created-pages category (relaxed by default). The
+   extension follows those settings; enable **Strict mode** in the extension
+   options to ask for every tab in the extension window instead.
+
+The browser server appears as `chrome-extension://<extension-id>/mcp` in the MCP
+list. It can be tested and inspected like any other MCP server, is covered by
+the MCP tool policy (`ask` / `always` / `never`) and by the brand's
+`external.mcp` restriction.
 
 ## Requirements
 
-- Node.js 20 or newer.
 - Chromium, Google Chrome, or Microsoft Edge version 116 or newer.
-- The extension loaded from `tools/chromium-mcp/extension/`.
+- For direct mode: nothing else; the extension and the Chat AI page are enough.
+- For relay mode: Node.js 20 or newer and the extension.
 
 ## Start the relay
 
@@ -87,19 +110,28 @@ make start OBSERVE=1 OBSERVE_DELAY=1200
 After starting, the extension connects to `ws://127.0.0.1:8766/extension`
 (or the configured port).
 
-## Load and connect the extension
+## Load the extension for development
 
 1. Open `chrome://extensions` (or `edge://extensions`).
 2. Enable **Developer mode**.
 3. Choose **Load unpacked** and select:
    `tools/chromium-mcp/extension/`
-4. Open the extension's **Options** page.
-5. Keep the default relay URL `ws://127.0.0.1:8766/extension`, or change it to
-   match the relay, then choose **Save and connect**.
-6. The toolbar popup shows **Connected**. The badge shows `ON`.
+4. The toolbar popup shows the allowed direct-mode origins. Direct mode works
+   immediately.
 
-If the relay sets `MCP_CHROMIUM_EXTENSION_TOKEN`, enter the same token on the
-options page. This token is separate from the MCP bearer token.
+For the optional relay, open the extension's **Options** page, keep the default
+relay URL `ws://127.0.0.1:8766/extension` (or change it to match the relay), and
+choose **Save and connect**. The toolbar popup then shows **Connected** and the
+badge shows `ON`. If the relay sets `MCP_CHROMIUM_EXTENSION_TOKEN`, enter the
+same token on the options page; it is separate from the MCP bearer token.
+
+## Store package, privacy and enterprise force-install
+
+`npm run build:store` produces the upload ZIP and strips the development key and
+local origins. [STORE.md](STORE.md) contains the listing copy, permission
+justifications and verification checklist; [PRIVACY.md](PRIVACY.md) is the
+privacy statement for the store listing; [enterprise/](enterprise/) has the
+force-install policy examples for the same Chrome Web Store item.
 
 ## Use it in Chat AI
 
@@ -164,6 +196,7 @@ schemes) cannot be controlled.
 | `browser_screenshot` | Capture the visible tab as PNG/JPEG |
 | `browser_activate_tab` | Switch to a tab |
 | `browser_close_tab` | Close a tab |
+| `browser_close_tabs` | Close several tabs, or every tab the assistant opened, each after approval |
 | `browser_history` | Go back, forward, or reload |
 
 Actions use the page's DOM, not trusted OS-level input. Some sites may ignore

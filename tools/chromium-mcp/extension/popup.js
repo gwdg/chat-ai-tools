@@ -3,6 +3,29 @@ const detailElement = document.getElementById("detail");
 const toggleButton = document.getElementById("toggle");
 const settingsButton = document.getElementById("settings");
 const revokeButton = document.getElementById("revoke");
+const directElement = document.getElementById("direct");
+
+const manifestInfo = chrome.runtime.getManifest();
+const directPatterns =
+  manifestInfo.externally_connectable?.matches ??
+  manifestInfo.content_scripts?.[0]?.matches ??
+  [];
+const directOrigins = (
+  directPatterns
+)
+  .map((pattern) => {
+    try {
+      return new URL(pattern.replace(/\/\*$/, "/")).host;
+    } catch {
+      return pattern;
+    }
+  })
+  .filter((host, index, all) => all.indexOf(host) === index);
+if (directElement) {
+  directElement.textContent = directOrigins.length
+    ? `Direct mode ready for: ${directOrigins.join(", ")} (no relay needed)`
+    : "Direct mode is not configured for any website.";
+}
 
 let currentStatus = null;
 

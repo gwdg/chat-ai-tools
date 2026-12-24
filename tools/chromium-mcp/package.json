@@ -1,13 +1,15 @@
 {
   "name": "chromium-mcp",
-  "version": "0.1.0",
-  "description": "Local MCP relay for controlling a Chromium browser through an extension with per-tab user consent",
+  "version": "0.9.0",
+  "description": "Chromium browser-control extension with direct Chat AI access and a local MCP relay, with per-tab user consent",
   "type": "module",
   "main": "relay.mjs",
   "scripts": {
     "start": "node relay.mjs --http",
     "stdio": "node relay.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "build:store": "node scripts/build-extension.mjs --out dist/store --prod --zip dist/chromium-mcp-extension.zip",
+    "build:dev": "node scripts/build-extension.mjs --out dist/dev"
   },
   "keywords": [
     "mcp",
@@ -26,6 +28,9 @@
   "files": [
     "relay.mjs",
     "extension",
-    "README.md"
+    "scripts",
+    "README.md",
+    "STORE.md",
+    "enterprise"
   ]
 }

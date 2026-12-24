@@ -44,10 +44,7 @@ test: validate
 	@cd "$(ROOT)/tools/chromium-mcp" && npm test
 
 stage: validate
-	@rm -rf "$(STAGE)"
-	@mkdir -p "$(STAGE)"
-	@cp -R "$(EXT_SRC)/." "$(STAGE)/"
-	@rm -rf "$(STAGE)/node_modules" "$(STAGE)/.DS_Store"
+	@node "$(ROOT)/tools/chromium-mcp/scripts/build-extension.mjs" --out "$(STAGE)" --prod
 
 zip: stage
 	@mkdir -p "$(OUT)"

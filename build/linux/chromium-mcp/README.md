@@ -19,8 +19,11 @@ build/linux/chromium-mcp/out/chromium-mcp-extension.zip
 build/linux/chromium-mcp/out/SHA256SUMS.txt
 ```
 
-The ZIP has `manifest.json` at the root and can be uploaded to the Chrome Web
-Store or served for unpacked installation.
+The staging is done by `tools/chromium-mcp/scripts/build-extension.mjs --prod`:
+the development `key` is stripped and `externally_connectable` is restricted to
+the production origins. The ZIP has `manifest.json` at the root and can be
+uploaded to the Chrome Web Store. See `tools/chromium-mcp/STORE.md` for the
+listing, privacy statement and enterprise force-install policies.
 
 ## Build a signed CRX
 

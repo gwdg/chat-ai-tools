@@ -42,3 +42,24 @@ export function normalizeNavigationUrl(input) {
 export function canAutoApproveTab({ suppressConsent, managed }) {
   return suppressConsent === true && managed === true;
 }
+
+/**
+ * Whether a page origin is covered by an `externally_connectable` match pattern.
+ * Chrome ignores ports in match patterns; so does this check.
+ */
+export function originMatchesMatchPattern(pattern, origin) {
+  try {
+    const parsedPattern = new URL(String(pattern).replace(/\/\*$/, "/"));
+    const parsedOrigin = new URL(origin);
+    if (parsedPattern.protocol !== parsedOrigin.protocol) return false;
+    const host = parsedPattern.hostname.toLowerCase();
+    const target = parsedOrigin.hostname.toLowerCase();
+    if (host.startsWith("*.")) {
+      const suffix = host.slice(2);
+      return target === suffix || target.endsWith(`.${suffix}`);
+    }
+    return host === target;
+  } catch {
+    return false;
+  }
+}
