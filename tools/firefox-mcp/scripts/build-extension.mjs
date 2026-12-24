@@ -179,7 +179,17 @@ const manifest = {
     },
   },
   icons: chromiumManifest.icons,
-  permissions: ["tabs", "scripting", "storage", "alarms"],
+  permissions: [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "bookmarks",
+    "history",
+    "downloads",
+    "clipboardRead",
+    "clipboardWrite",
+  ],
   host_permissions: ["http://*/*", "https://*/*"],
   content_scripts: [
     {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chat AI Browser Control (MCP)",
-  "version": "0.9",
+  "version": "0.95",
   "description": "Lets Chat AI or a local MCP client control this Firefox browser, with per-action permissions.",
   "browser_specific_settings": {
     "gecko": {
@@ -18,7 +18,12 @@
     "tabs",
     "scripting",
     "storage",
-    "alarms"
+    "alarms",
+    "bookmarks",
+    "history",
+    "downloads",
+    "clipboardRead",
+    "clipboardWrite"
   ],
   "host_permissions": [
     "http://*/*",
