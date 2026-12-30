@@ -1052,7 +1052,10 @@ export async function callTool(relay, name, args, context = {}) {
   }
 }
 
-export function createMcpHandler(relay, { confirmApplication } = {}) {
+export function createMcpHandler(
+  relay,
+  { confirmApplication, includeStatusTool = true } = {},
+) {
   if (!relay || typeof relay.call !== "function") {
     throw new Error("createMcpHandler needs a relay");
   }
@@ -1093,7 +1096,11 @@ export function createMcpHandler(relay, { confirmApplication } = {}) {
         case "ping":
           return {};
         case "tools/list":
-          return { tools: TOOLS };
+          return {
+            tools: includeStatusTool
+              ? TOOLS
+              : TOOLS.filter((tool) => tool.name !== "browser_status"),
+          };
         case "tools/call":
           return await callTool(
             relay,

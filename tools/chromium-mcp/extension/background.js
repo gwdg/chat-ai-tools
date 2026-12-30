@@ -3178,25 +3178,30 @@ async function handleCommand(message) {
 
 // Direct mode: allowed web pages (externally_connectable) talk to the same
 // handlers over chrome.runtime messaging, without a local relay process.
-const directMcp = createMcpHandler({
-  async call(method, params = {}, context = {}) {
-    return await executeCommand(method, {
-      ...params,
-      [DIRECT_CONSENT_FLAG]: true,
-      [DIRECT_PERMISSIONS_FLAG]: context?.permissions || {},
-    });
+const directMcp = createMcpHandler(
+  {
+    async call(method, params = {}, context = {}) {
+      return await executeCommand(method, {
+        ...params,
+        [DIRECT_CONSENT_FLAG]: true,
+        [DIRECT_PERMISSIONS_FLAG]: context?.permissions || {},
+      });
+    },
+    status() {
+      return {
+        connected: true,
+        version: VERSION,
+        connectedAt: null,
+        origin: "direct",
+        modes: { ...mode },
+        direct: true,
+      };
+    },
   },
-  status() {
-    return {
-      connected: true,
-      version: VERSION,
-      connectedAt: null,
-      origin: "direct",
-      modes: { ...mode },
-      direct: true,
-    };
-  },
-});
+  // Direct mode is only reachable while the extension is installed and allows
+  // this page; an unreachable extension never yields a tool list.
+  { includeStatusTool: false },
+);
 
 function manifestAllowsOrigin(origin) {
   const matches =

@@ -21,7 +21,9 @@ Direct calls follow the per-action, per-page-category permissions Chat AI sends
 default existing pages ask first and self-created pages are allowed. Site rules
 (blocked sites / always ask), an audit log in the toolbar popup and a simple
 rate limit (120 direct requests per minute) are applied on top. `browser_status`
-is always allowed and is not configurable. The
+is only offered in relay mode, where the relay also lists tools while the
+extension is disconnected; direct Chat AI access already implies a
+connection. In relay mode it is always allowed and is not configurable. The
 extension enforces them per tab; "Never" blocks the action, "Ask first" opens
 the extension confirmation window, "Allow" runs directly. The extension still
 has a strict mode in its options: when enabled it asks in the extension window
@@ -184,7 +186,7 @@ schemes) cannot be controlled.
 
 | Tool | What it does |
 |---|---|
-| `browser_status` | Check whether the extension is connected |
+| `browser_status` | Check whether the extension is connected (relay mode only) |
 | `browser_tabs` | List tabs (details only for approved tabs) |
 | `browser_open` | Open a URL in a new tab or navigate an existing one |
 | `browser_read` | Read text or HTML, optionally from a selector |

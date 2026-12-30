@@ -284,6 +284,24 @@ test("advertises browser tools and formats calls", async () => {
   assert.equal(unknown.isError, true);
 });
 
+test("direct mode omits browser_status from tools/list", async () => {
+  const relay = {
+    async call() {
+      return {};
+    },
+    status() {
+      return { connected: true };
+    },
+  };
+  const mcp = createMcpHandler(relay, { includeStatusTool: false });
+  const list = await mcp.handle("tools/list", {});
+  assert.equal(
+    list.tools.some((tool) => tool.name === "browser_status"),
+    false,
+  );
+  assert.equal(list.tools.length, TOOLS.length - 1);
+});
+
 test("relays MCP requests to a connected extension", async () => {
   const context = await startHttpRelay({
     relay: { commandTimeoutMs: 2000 },
