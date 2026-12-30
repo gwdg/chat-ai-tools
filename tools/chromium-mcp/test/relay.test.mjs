@@ -284,6 +284,51 @@ test("advertises browser tools and formats calls", async () => {
   assert.equal(unknown.isError, true);
 });
 
+test("advertises and forwards the background window options", async () => {
+  const calls = [];
+  const relay = {
+    async call(method, params) {
+      calls.push({ method, params });
+      if (method === "page.open") {
+        return {
+          tabId: 3,
+          url: params.url,
+          title: "Example",
+          text: "ok",
+          truncated: false,
+        };
+      }
+      if (method === "windows.manage") {
+        return { windowId: 9, background: true, reused: false, tabs: [] };
+      }
+      return { method, params };
+    },
+    status() {
+      return { connected: true };
+    },
+  };
+  const mcp = createMcpHandler(relay);
+  const list = await mcp.handle("tools/list", {});
+  const open = list.tools.find((tool) => tool.name === "browser_open");
+  const windows = list.tools.find((tool) => tool.name === "browser_windows");
+  assert.ok(open.inputSchema.properties.background);
+  assert.ok(windows.inputSchema.properties.background);
+
+  await mcp.handle("tools/call", {
+    name: "browser_open",
+    arguments: { url: "https://example.com", background: false },
+  });
+  assert.equal(calls.at(-1).method, "page.open");
+  assert.equal(calls.at(-1).params.background, false);
+
+  await mcp.handle("tools/call", {
+    name: "browser_windows",
+    arguments: { action: "create", background: true },
+  });
+  assert.equal(calls.at(-1).method, "windows.manage");
+  assert.equal(calls.at(-1).params.background, true);
+});
+
 test("direct mode omits browser_status from tools/list", async () => {
   const relay = {
     async call() {

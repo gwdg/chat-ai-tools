@@ -12,6 +12,17 @@ import { createMcpHandler } from "./mcpServer.js";
 const DEFAULT_RELAY_URL = "ws://127.0.0.1:8766/extension";
 const CONFIRM_TIMEOUT_MS = 90_000;
 const VERSION = chrome.runtime.getManifest().version;
+const BASE_TITLE =
+  chrome.runtime.getManifest().action?.default_title ||
+  "Chat AI Browser Control";
+const MANAGED_TITLE = "Chat AI Browser Control — managed by Chat AI";
+const MANAGED_BADGE_TEXT = "AI";
+const MANAGED_BADGE_COLOR = "#b4388d";
+const RELAY_BADGE_COLOR = "#2e7d32";
+const PAUSED_TITLE = "Chat AI Browser Control — paused";
+const PAUSED_BADGE_TEXT = "OFF";
+const PAUSED_BADGE_COLOR = "#b42318";
+const EMPTY_SITE_RULES = { allowed: [], alwaysAsk: [], blocked: [] };
 
 const state = {
   connection: "disconnected",
@@ -59,9 +70,72 @@ function hostMatchesSiteRule(hostname, rule) {
   return host === value || host.endsWith(`.${value}`);
 }
 
-function siteRuleDecision(origin, permissions) {
+let localSiteRulesCache = null;
+
+function normalizeHostRule(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, "")
+    .split(/[/?#]/)[0]
+    .replace(/^\*\./, "");
+}
+
+function normalizeSiteRuleList(value) {
+  if (!Array.isArray(value)) return [];
+  return [
+    ...new Set(
+      value.map((item) => normalizeHostRule(item)).filter(Boolean),
+    ),
+  ];
+}
+
+function normalizeLocalSiteRules(value) {
+  return {
+    allowed: normalizeSiteRuleList(value?.allowed),
+    alwaysAsk: normalizeSiteRuleList(value?.alwaysAsk),
+    blocked: normalizeSiteRuleList(value?.blocked),
+  };
+}
+
+async function getLocalSiteRules() {
+  if (!localSiteRulesCache) {
+    try {
+      const stored = await chrome.storage.local.get("siteRules");
+      localSiteRulesCache = normalizeLocalSiteRules(stored.siteRules);
+    } catch {
+      localSiteRulesCache = { allowed: [], alwaysAsk: [], blocked: [] };
+    }
+  }
+  return localSiteRulesCache;
+}
+
+async function saveLocalSiteRules(rules) {
+  localSiteRulesCache = normalizeLocalSiteRules(rules);
+  await chrome.storage.local.set({ siteRules: localSiteRulesCache });
+}
+
+function localSiteRuleKind(hostname, localRules) {
+  if (!hostname) return "default";
+  if (localRules.blocked.some((rule) => hostMatchesSiteRule(hostname, rule))) {
+    return "block";
+  }
+  if (localRules.alwaysAsk.some((rule) => hostMatchesSiteRule(hostname, rule))) {
+    return "always_ask";
+  }
+  if (localRules.allowed.some((rule) => hostMatchesSiteRule(hostname, rule))) {
+    return "allow";
+  }
+  return "default";
+}
+
+function siteRuleDecision(origin, permissions, localRules = EMPTY_SITE_RULES) {
   try {
     const host = new URL(origin).hostname;
+    const local = localSiteRuleKind(host, localRules ?? EMPTY_SITE_RULES);
+    if (local === "block") return "block";
+    if (local === "always_ask") return "ask";
+    if (local === "allow") return "allow";
     const blocked = Array.isArray(permissions?.blockedSites)
       ? permissions.blockedSites
       : [];
@@ -97,6 +171,25 @@ let enabled = false;
 let authRejected = false;
 let directAccessUsed = false;
 let commandChain = Promise.resolve();
+let controlPaused = false;
+const controlStateReady = chrome.storage.local
+  .get("controlPaused")
+  .then((stored) => {
+    controlPaused = stored.controlPaused === true;
+  })
+  .catch(() => undefined);
+
+async function isControlPaused() {
+  await controlStateReady;
+  return controlPaused;
+}
+
+async function setControlPaused(paused) {
+  controlPaused = paused === true;
+  await chrome.storage.local.set({ controlPaused });
+  void updateBadge();
+  void broadcastStatus();
+}
 
 const pendingConfirmations = new Map();
 const confirmationQueue = [];
@@ -113,14 +206,72 @@ function setState(patch) {
   void broadcastStatus();
 }
 
-async function updateBadge() {
-  const text = state.connection === "connected" ? "ON" : "";
+function baseBadge() {
+  if (controlPaused) {
+    return { text: PAUSED_BADGE_TEXT, color: PAUSED_BADGE_COLOR };
+  }
+  if (state.connection === "connected") {
+    return { text: "ON", color: RELAY_BADGE_COLOR };
+  }
+  return { text: "", color: "" };
+}
+
+async function applyTabBadge(tabId, managed) {
+  if (!Number.isInteger(tabId)) return;
+  const base = baseBadge();
+  const text = controlPaused
+    ? PAUSED_BADGE_TEXT
+    : managed
+      ? MANAGED_BADGE_TEXT
+      : base.text;
+  const color = controlPaused
+    ? PAUSED_BADGE_COLOR
+    : managed
+      ? MANAGED_BADGE_COLOR
+      : base.color;
   try {
-    await chrome.action.setBadgeText({ text });
-    if (text) await chrome.action.setBadgeBackgroundColor({ color: "#2e7d32" });
+    await chrome.action.setBadgeText({ tabId, text });
+    if (text) {
+      await chrome.action.setBadgeBackgroundColor({ tabId, color });
+    }
+    if (typeof chrome.action.setTitle === "function") {
+      await chrome.action.setTitle({
+        tabId,
+        title: controlPaused
+          ? PAUSED_TITLE
+          : managed
+            ? MANAGED_TITLE
+            : BASE_TITLE,
+      });
+    }
   } catch {
     // Badge is best-effort.
   }
+}
+
+async function refreshAllTabBadges() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    const managed = await managedTabIds();
+    await Promise.all(
+      tabs.map((tab) => applyTabBadge(tab.id, managed.has(tab.id))),
+    );
+  } catch {
+    // Badge is best-effort.
+  }
+}
+
+async function updateBadge() {
+  const base = baseBadge();
+  try {
+    await chrome.action.setBadgeText({ text: base.text });
+    if (base.text) {
+      await chrome.action.setBadgeBackgroundColor({ color: base.color });
+    }
+  } catch {
+    // Badge is best-effort.
+  }
+  await refreshAllTabBadges();
 }
 
 function statusPayload() {
@@ -130,6 +281,7 @@ function statusPayload() {
     relayUrl: state.relayUrl,
     relayVersion: state.relayVersion,
     version: VERSION,
+    paused: controlPaused,
     modes: { ...mode },
     direct: true,
   };
@@ -372,21 +524,124 @@ async function managedTabIds() {
   );
 }
 
+let managedTabWrite = Promise.resolve();
+
+function withManagedTabWrite(task) {
+  const run = managedTabWrite.then(task, task);
+  managedTabWrite = run.catch(() => undefined);
+  return run;
+}
+
 async function markManagedTab(tabId) {
   if (!Number.isInteger(tabId)) return;
-  const tabs = await managedTabIds();
-  tabs.add(tabId);
-  await chrome.storage.session.set({ managedTabs: [...tabs] });
+  await withManagedTabWrite(async () => {
+    const tabs = await managedTabIds();
+    tabs.add(tabId);
+    await chrome.storage.session.set({ managedTabs: [...tabs] });
+    await applyTabBadge(tabId, true);
+  });
 }
 
 async function unmarkManagedTab(tabId) {
-  const tabs = await managedTabIds();
-  if (!tabs.delete(tabId)) return;
-  await chrome.storage.session.set({ managedTabs: [...tabs] });
+  await withManagedTabWrite(async () => {
+    const tabs = await managedTabIds();
+    if (!tabs.delete(tabId)) return;
+    await chrome.storage.session.set({ managedTabs: [...tabs] });
+    await applyTabBadge(tabId, false);
+  });
 }
 
 async function isManagedTab(tabId) {
   return (await managedTabIds()).has(tabId);
+}
+
+const BACKGROUND_WINDOW_KEY = "backgroundWindowId";
+
+async function storedBackgroundWindowId() {
+  const stored = await chrome.storage.session.get(BACKGROUND_WINDOW_KEY);
+  return Number.isInteger(stored?.[BACKGROUND_WINDOW_KEY])
+    ? stored[BACKGROUND_WINDOW_KEY]
+    : null;
+}
+
+async function isBackgroundWindowId(windowId) {
+  if (!Number.isInteger(windowId)) return false;
+  return (await storedBackgroundWindowId()) === windowId;
+}
+
+async function clearStoredBackgroundWindow(windowId) {
+  if ((await storedBackgroundWindowId()) === windowId) {
+    await chrome.storage.session.remove(BACKGROUND_WINDOW_KEY);
+  }
+}
+
+async function getBackgroundWindow() {
+  const id = await storedBackgroundWindowId();
+  if (id === null) return null;
+  try {
+    return await chrome.windows.get(id);
+  } catch {
+    await chrome.storage.session.remove(BACKGROUND_WINDOW_KEY);
+    return null;
+  }
+}
+
+async function createBackgroundWindow({ url = "" } = {}) {
+  const createOptions = { focused: false, type: "normal" };
+  if (url) createOptions.url = url;
+  const window = await chrome.windows.create(createOptions);
+  if (!Number.isInteger(window?.id)) {
+    throw new Error("Could not create the browser extension window.");
+  }
+  await chrome.storage.session.set({ [BACKGROUND_WINDOW_KEY]: window.id });
+  await markBackgroundTabs(window.id);
+  return window;
+}
+
+async function markBackgroundTabs(windowId) {
+  const tabs = await chrome.tabs.query({ windowId });
+  for (const item of tabs) {
+    if (Number.isInteger(item.id)) await markManagedTab(item.id);
+  }
+  return tabs;
+}
+
+async function backgroundWindowDefault() {
+  try {
+    const stored = await chrome.storage.local.get("backgroundWindowDefault");
+    return stored.backgroundWindowDefault !== false;
+  } catch {
+    return true;
+  }
+}
+
+async function closeManagedTabs() {
+  const managed = [...(await managedTabIds())];
+  let closed = 0;
+  for (const tabId of managed) {
+    try {
+      await chrome.tabs.remove(tabId);
+      closed += 1;
+    } catch {
+      // Already gone.
+    }
+    await unmarkManagedTab(tabId);
+  }
+  return closed;
+}
+
+async function revokeTabGrants(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  const grants = await sessionGrants();
+  const prefix = `${tabId}|`;
+  let changed = false;
+  for (const key of Object.keys(grants)) {
+    if (key.startsWith(prefix)) {
+      delete grants[key];
+      changed = true;
+    }
+  }
+  if (changed) await chrome.storage.session.set({ grants });
 }
 
 function detailsFor(id) {
@@ -493,25 +748,36 @@ function requestAccess(tabId, purpose, urlOverride, requireConsent = false, dire
     }
 
     const key = tabGrantKey(tabId, url);
-    let siteRule = null;
-    if (requireConsent) {
-      siteRule = siteRuleDecision(origin, directPermissions);
-      if (siteRule === "block") {
-        throw new Error(
-          `The site ${new URL(origin).hostname} is blocked in the browser extension settings.`,
-        );
-      }
+    const localRules = await getLocalSiteRules();
+    const siteRule = siteRuleDecision(
+      origin,
+      requireConsent ? directPermissions : null,
+      localRules,
+    );
+    if (siteRule === "block") {
+      throw new Error(
+        `The site ${new URL(origin).hostname} is blocked in the browser extension settings.`,
+      );
     }
+    const managedTab = await isManagedTab(tabId);
+    const backgroundTab =
+      categoryOverride === "background" ||
+      (managedTab && (await isBackgroundWindowId(tab.windowId)));
     if (requireConsent) {
       // Direct calls follow the permissions Chat AI transmits. Only an
       // explicit strict mode in the extension overrides them with a per-tab
-      // window, like the relay always did.
+      // window, like the relay always did. The extension's own background
+      // window is exempt from confirmation for its managed tabs.
       const strict = await strictDirectConsent();
       const managed =
-        categoryOverride === "self-created"
+        categoryOverride === "self-created" || backgroundTab
           ? true
-          : await isManagedTab(tabId);
-      const policy = directPolicyFor(directPermissions, managed);
+          : managedTab;
+      const policy = backgroundTab
+        ? directPermissions?.selfCreated === "never"
+          ? "never"
+          : "allow"
+        : directPolicyFor(directPermissions, managed);
       if (policy === "never") {
         throw new Error(
           `The browser extension is not allowed to perform this action on ${
@@ -519,23 +785,30 @@ function requestAccess(tabId, purpose, urlOverride, requireConsent = false, dire
           }.`,
         );
       }
-      if (!strict && policy === "allow" && siteRule !== "ask") {
+      const effectivePolicy =
+        siteRule === "allow" && policy !== "never" ? "allow" : policy;
+      if (
+        (!strict || backgroundTab || siteRule === "allow") &&
+        effectivePolicy === "allow" &&
+        siteRule !== "ask"
+      ) {
         return { tab, origin, key, choice: "auto" };
       }
     } else {
-      if (mode.autoApprove) {
+      if (siteRule === "allow" || mode.autoApprove || backgroundTab) {
         return { tab, origin, key, choice: "auto" };
       }
       if (
+        siteRule !== "ask" &&
         canAutoApproveTab({
           suppressConsent: mode.suppressConsent,
-          managed: await isManagedTab(tabId),
+          managed: managedTab,
         })
       ) {
         return { tab, origin, key, choice: "managed" };
       }
     }
-    if (await hasSessionGrant(key)) {
+    if (siteRule !== "ask" && (await hasSessionGrant(key))) {
       return { tab, origin, key, choice: "session" };
     }
 
@@ -575,6 +848,7 @@ function cancelPendingConfirmations(reason) {
 }
 
 chrome.windows.onRemoved.addListener((windowId) => {
+  void clearStoredBackgroundWindow(windowId);
   if (windowId !== confirmationWindowId) return;
   const id = activeConfirmation;
   confirmationWindowId = null;
@@ -608,12 +882,17 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.tabs.onCreated.addListener(async (tab) => {
-  if (!(mode.suppressConsent || directAccessUsed) || !Number.isInteger(tab.id)) {
-    return;
-  }
-  if (Number.isInteger(tab.openerTabId) && (await isManagedTab(tab.openerTabId))) {
+  if (!Number.isInteger(tab?.id)) return;
+  let managed = false;
+  if (
+    (mode.suppressConsent || directAccessUsed) &&
+    Number.isInteger(tab.openerTabId) &&
+    (await isManagedTab(tab.openerTabId))
+  ) {
     await markManagedTab(tab.id);
+    managed = true;
   }
+  await applyTabBadge(tab.id, managed);
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -648,6 +927,172 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }),
       )
       .catch(() => sendResponse({ ok: true, log: [] }));
+    return true;
+  }
+  if (message?.type === "clear-audit") {
+    void chrome.storage.session
+      .remove("auditLog")
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) =>
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    return true;
+  }
+  if (message?.type === "set-paused") {
+    void setControlPaused(message.paused === true)
+      .then(() => sendResponse({ ok: true, status: statusPayload() }))
+      .catch((error) =>
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    return true;
+  }
+  if (message?.type === "background-window") {
+    void (async () => {
+      try {
+        const action = String(message.action || "");
+        if (action === "focus") {
+          let window = await getBackgroundWindow();
+          if (!window) window = await createBackgroundWindow();
+          await chrome.windows.update(window.id, { focused: true });
+          sendResponse({ ok: true, windowId: window.id });
+          return;
+        }
+        if (action === "close") {
+          const window = await getBackgroundWindow();
+          if (window?.id) {
+            await chrome.windows.remove(window.id).catch(() => undefined);
+            await clearStoredBackgroundWindow(window.id);
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+        if (action === "close-managed") {
+          const closed = await closeManagedTabs();
+          sendResponse({ ok: true, closed });
+          return;
+        }
+        throw new Error("Unsupported background window action.");
+      } catch (error) {
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return true;
+  }
+  if (message?.type === "set-site-rule") {
+    void (async () => {
+      try {
+        const host = normalizeHostRule(message.host);
+        if (!host) throw new Error("No site hostname for the current tab.");
+        const rule = String(message.rule || "");
+        if (!["allow", "ask", "block", "always_ask"].includes(rule)) {
+          throw new Error("Unsupported site rule.");
+        }
+        const current = await getLocalSiteRules();
+        const keep = (list) => list.filter((item) => item !== host);
+        const next = {
+          allowed: keep(current.allowed),
+          alwaysAsk: keep(current.alwaysAsk),
+          blocked: keep(current.blocked),
+        };
+        if (rule === "allow") next.allowed.push(host);
+        else if (rule === "block") next.blocked.push(host);
+        else if (rule === "always_ask") next.alwaysAsk.push(host);
+        await saveLocalSiteRules(next);
+        if (rule !== "allow" && Number.isInteger(message.tabId)) {
+          await revokeTabGrants(message.tabId);
+        }
+        sendResponse({ ok: true });
+      } catch (error) {
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return true;
+  }
+  if (message?.type === "revoke-tab-grant") {
+    void revokeTabGrants(Number(message.tabId))
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) =>
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    return true;
+  }
+  if (message?.type === "tab-status") {
+    void (async () => {
+      try {
+        const [tab] = await chrome.tabs.query({
+          active: true,
+          lastFocusedWindow: true,
+        });
+        if (!Number.isInteger(tab?.id)) {
+          sendResponse({ ok: false, error: "No active tab found." });
+          return;
+        }
+        const managed = await isManagedTab(tab.id);
+        const backgroundWindow = await getBackgroundWindow();
+        const backgroundId = backgroundWindow?.id ?? null;
+        const background = tab.windowId === backgroundId;
+        let backgroundManagedCount = 0;
+        if (backgroundId !== null) {
+          const tabs = await chrome.tabs.query({ windowId: backgroundId });
+          const managedIds = await managedTabIds();
+          backgroundManagedCount = tabs.filter((item) =>
+            managedIds.has(item.id),
+          ).length;
+        }
+        const url = tab.url || tab.pendingUrl || "";
+        let origin = "";
+        let host = "";
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            origin = parsed.origin;
+            host = parsed.hostname;
+          }
+        } catch {
+          // Restricted or incomplete URL.
+        }
+        const localRules = await getLocalSiteRules();
+        const siteRule = localSiteRuleKind(host, localRules);
+        const grants = await sessionGrants();
+        const key = tabGrantKey(tab.id, url);
+        const sessionGranted =
+          siteRule !== "ask" && Boolean(key && grants[key]);
+        sendResponse({
+          ok: true,
+          status: {
+            tabId: tab.id,
+            managed,
+            background,
+            backgroundWindowOpen: backgroundId !== null,
+            backgroundManagedCount,
+            host,
+            origin,
+            siteRule,
+            sessionGranted,
+          },
+        });
+      } catch (error) {
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
     return true;
   }
   if (message?.type === "connect") {
@@ -1514,6 +1959,41 @@ async function ensureGlobalAction(params, purpose) {
   return { tabId, tab };
 }
 
+async function openBackgroundTab(url, params, timeoutMs) {
+  let window = await getBackgroundWindow();
+  let tab;
+  if (window) {
+    tab = await chrome.tabs.create({ windowId: window.id, url, active: true });
+  } else {
+    window = await createBackgroundWindow({ url });
+    const tabs = await chrome.tabs.query({ windowId: window.id });
+    tab = tabs.find((item) => item.active) ?? tabs[0];
+  }
+  if (!Number.isInteger(tab?.id)) {
+    const tabs = await chrome.tabs.query({ windowId: window.id });
+    tab = tabs.find((item) => item.active) ?? tabs[0];
+  }
+  if (!Number.isInteger(tab?.id)) {
+    throw new Error("Could not open a tab in the browser extension window.");
+  }
+  await markManagedTab(tab.id);
+  try {
+    await requestAccess(
+      tab.id,
+      "access the newly opened tab",
+      url,
+      params[DIRECT_CONSENT_FLAG] === true,
+      params[DIRECT_PERMISSIONS_FLAG] || null,
+      "background",
+    );
+  } catch (error) {
+    await unmarkManagedTab(tab.id);
+    await chrome.tabs.remove(tab.id).catch(() => undefined);
+    throw error;
+  }
+  return await waitForTab(tab.id, timeoutMs);
+}
+
 async function runInMain(details) {
   try {
     return await chrome.scripting.executeScript({ ...details, world: "MAIN" });
@@ -1548,6 +2028,8 @@ const handlers = {
     const tabs = await chrome.tabs.query({});
     const grants = await sessionGrants();
     const managed = await managedTabIds();
+    const backgroundId = await storedBackgroundWindowId();
+    const localRules = await getLocalSiteRules();
     const directCall = params[DIRECT_CONSENT_FLAG] === true;
     const strict = directCall ? await strictDirectConsent() : false;
     const permissions = params[DIRECT_PERMISSIONS_FLAG] || {};
@@ -1556,19 +2038,30 @@ const handlers = {
       const key = tabGrantKey(tab.id, url);
       const controllable = isControllableUrl(url);
       const managedTab = managed.has(tab.id);
+      const backgroundTab = managedTab && tab.windowId === backgroundId;
       const policy = directCall
-        ? directPolicyFor(permissions, managedTab)
+        ? backgroundTab
+          ? permissions.selfCreated === "never"
+            ? "never"
+            : "allow"
+          : directPolicyFor(permissions, managedTab)
         : null;
-      const rule = directCall ? siteRuleDecision(originOf(url), permissions) : null;
+      const rule = directCall
+        ? siteRuleDecision(originOf(url), permissions, localRules)
+        : null;
+      const effectivePolicy =
+        rule === "allow" && policy !== "never" ? "allow" : policy;
       const directAllowed =
         directCall &&
-        !strict &&
+        (backgroundTab || !strict || rule === "allow") &&
         controllable &&
-        policy === "allow" &&
-        rule === null;
+        effectivePolicy === "allow" &&
+        rule !== "ask" &&
+        rule !== "block";
+      const sessionGranted =
+        rule !== "ask" && Boolean(key && grants[key]);
       const granted =
-        Boolean(key && grants[key]) ||
-        (directCall ? directAllowed : managedTab);
+        sessionGranted || (directCall ? directAllowed : managedTab);
       return {
         id: tab.id,
         windowId: tab.windowId,
@@ -1656,6 +2149,11 @@ const handlers = {
       if (mode.observe) await highlightMatchingLink(tabId, url);
       await chrome.tabs.update(tabId, { url });
       tab = await waitForTab(tabId, timeoutMs);
+    } else if (
+      params.background === true ||
+      (params.background !== false && (await backgroundWindowDefault()))
+    ) {
+      tab = await openBackgroundTab(url, params, timeoutMs);
     } else {
       tab = await chrome.tabs.create({ url, active: true });
       await markManagedTab(tab.id);
@@ -2990,17 +3488,46 @@ const handlers = {
   },
 
   async "windows.manage"(params) {
-    const { tab } = await ensureGlobalAction(params, "manage browser windows");
     const action = ["list", "focus", "create", "close"].includes(params.action)
       ? params.action
       : "";
     if (!action) throw new Error("Unsupported window action.");
+    if (action === "create" && params.background === true) {
+      const url = params.url ? normalizeNavigationUrl(params.url) : "";
+      let window = await getBackgroundWindow();
+      const reused = Boolean(window);
+      if (!window) {
+        window = await createBackgroundWindow({ url });
+      } else if (url) {
+        const tab = await chrome.tabs.create({
+          windowId: window.id,
+          url,
+          active: true,
+        });
+        if (Number.isInteger(tab?.id)) await markManagedTab(tab.id);
+      }
+      const tabs = await chrome.tabs.query({ windowId: window.id });
+      return {
+        windowId: window.id,
+        background: true,
+        reused,
+        tabs: tabs.map((item) => ({
+          id: item.id,
+          active: item.active,
+          url: item.url || "",
+          title: item.title || "",
+        })),
+      };
+    }
+    const { tab } = await ensureGlobalAction(params, "manage browser windows");
     if (action === "list") {
+      const backgroundId = await storedBackgroundWindowId();
       const windows = await chrome.windows.getAll({ populate: true });
       return {
         windows: windows.map((win) => ({
           id: win.id,
           focused: win.focused,
+          background: win.id === backgroundId,
           incognito: win.incognito === true,
           state: win.state,
           tabs: (win.tabs || []).map((item) => ({
@@ -3161,17 +3688,63 @@ async function executeCommand(method, params = {}) {
   return await handler(params);
 }
 
+function auditDetail(params) {
+  if (!params || typeof params !== "object") return "";
+  const parts = [];
+  if (typeof params.action === "string" && params.action) {
+    parts.push(params.action);
+  }
+  if (typeof params.url === "string" && params.url) {
+    try {
+      parts.push(new URL(params.url).origin);
+    } catch {
+      parts.push(String(params.url).slice(0, 120));
+    }
+  }
+  if (Number.isInteger(params.tabId)) parts.push(`tab ${params.tabId}`);
+  if (Number.isInteger(params.windowId)) {
+    parts.push(`window ${params.windowId}`);
+  }
+  if (params.background === true) parts.push("background");
+  return parts.join(" · ").slice(0, 160);
+}
+
 async function handleCommand(message) {
   const { id, method, params = {} } = message;
+  const audit = method !== "app.confirm";
   try {
+    if (await isControlPaused()) {
+      throw new Error("Chat AI browser control is paused in the extension.");
+    }
     const result = await executeCommand(method, params);
+    if (audit) {
+      void recordAudit({
+        time: Date.now(),
+        source: "relay",
+        tool: String(method || "tool"),
+        ok: true,
+        detail: auditDetail(params),
+      });
+    }
     send({ type: "result", id, ok: true, result });
   } catch (error) {
+    const messageText =
+      error instanceof Error ? error.message : String(error);
+    if (audit) {
+      void recordAudit({
+        time: Date.now(),
+        source: "relay",
+        tool: String(method || "tool"),
+        ok: false,
+        detail: auditDetail(params),
+        error: messageText.slice(0, 300),
+      });
+    }
     send({
       type: "error",
       id,
       ok: false,
-      message: error instanceof Error ? error.message : String(error),
+      message: messageText,
     });
   }
 }
@@ -3246,7 +3819,43 @@ async function handleDirectMessage(message) {
   if (message?.type === "ping" || message?.type === "keepalive") {
     return { ok: true, direct: true, status: statusPayload() };
   }
+  if (message?.type === "run-end") {
+    try {
+      const stored = await chrome.storage.local.get("autoCloseManagedTabs");
+      if (stored.autoCloseManagedTabs !== true) return { ok: true, closed: 0 };
+      const closed = await closeManagedTabs();
+      return { ok: true, closed };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
   if (message?.type === "mcp") {
+    const method = String(message.method || "");
+    const params =
+      message.params && typeof message.params === "object"
+        ? message.params
+        : {};
+    const permissions =
+      message.permissions && typeof message.permissions === "object"
+        ? message.permissions
+        : {};
+    if (await isControlPaused()) {
+      const text = "Chat AI browser control is paused in the extension.";
+      if (method === "tools/call") {
+        void recordAudit({
+          time: Date.now(),
+          source: "direct",
+          tool: String(params?.name || "tool"),
+          ok: false,
+          detail: auditDetail(params?.arguments),
+          error: text,
+        });
+      }
+      return { ok: false, error: { code: -32000, message: text } };
+    }
     directAccessUsed = true;
     const now = Date.now();
     while (recentDirectCalls.length && now - recentDirectCalls[0] > 60_000) {
@@ -3262,22 +3871,15 @@ async function handleDirectMessage(message) {
       };
     }
     recentDirectCalls.push(now);
-    const method = String(message.method || "");
-    const params =
-      message.params && typeof message.params === "object"
-        ? message.params
-        : {};
-    const permissions =
-      message.permissions && typeof message.permissions === "object"
-        ? message.permissions
-        : {};
     try {
       const result = await directMcp.handle(method, params, { permissions });
       if (method === "tools/call") {
         void recordAudit({
           time: Date.now(),
+          source: "direct",
           tool: String(params?.name || "tool"),
           ok: !result?.isError,
+          detail: auditDetail(params?.arguments),
           error: result?.isError
             ? String(result?.content?.[0]?.text || "").slice(0, 300)
             : undefined,
@@ -3290,8 +3892,10 @@ async function handleDirectMessage(message) {
       if (method === "tools/call") {
         void recordAudit({
           time: Date.now(),
+          source: "direct",
           tool: String(params?.name || "tool"),
           ok: false,
+          detail: auditDetail(params?.arguments),
           error: messageText.slice(0, 300),
         });
       }
@@ -3342,6 +3946,16 @@ function ensureReconnectAlarm() {
     })
     .catch(() => undefined);
 }
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  if (changes.controlPaused) {
+    controlPaused = changes.controlPaused.newValue === true;
+    void updateBadge();
+    void broadcastStatus();
+  }
+  if (changes.siteRules) localSiteRulesCache = null;
+});
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureReconnectAlarm();

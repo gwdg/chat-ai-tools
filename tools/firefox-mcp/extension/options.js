@@ -4,6 +4,12 @@ const tokenInput = document.getElementById("extensionToken");
 const statusElement = document.getElementById("status");
 const disconnectButton = document.getElementById("disconnect");
 const strictConsentInput = document.getElementById("strictConsent");
+const backgroundWindowDefaultInput = document.getElementById(
+  "backgroundWindowDefault",
+);
+const autoCloseManagedTabsInput = document.getElementById(
+  "autoCloseManagedTabs",
+);
 
 function modeSuffix(status) {
   const parts = [];
@@ -28,6 +34,7 @@ function renderStatus(status) {
   } else {
     statusElement.textContent = "Relay disconnected (optional)";
   }
+  if (status.paused) statusElement.textContent += " · control paused";
 }
 
 async function refreshStatus() {
@@ -40,10 +47,20 @@ async function load() {
     "relayUrl",
     "extensionToken",
     "strictConsent",
+    "backgroundWindowDefault",
+    "autoCloseManagedTabs",
   ]);
   relayUrlInput.value = stored.relayUrl || "ws://127.0.0.1:8766/extension";
   tokenInput.value = stored.extensionToken || "";
   if (strictConsentInput) strictConsentInput.checked = stored.strictConsent === true;
+  if (backgroundWindowDefaultInput) {
+    backgroundWindowDefaultInput.checked =
+      stored.backgroundWindowDefault !== false;
+  }
+  if (autoCloseManagedTabsInput) {
+    autoCloseManagedTabsInput.checked =
+      stored.autoCloseManagedTabs === true;
+  }
   await refreshStatus();
 }
 
@@ -58,6 +75,8 @@ form.addEventListener("submit", async (event) => {
     relayUrl,
     extensionToken: tokenInput.value.trim(),
     strictConsent: strictConsentInput?.checked === true,
+    backgroundWindowDefault: backgroundWindowDefaultInput?.checked !== false,
+    autoCloseManagedTabs: autoCloseManagedTabsInput?.checked === true,
     enabled: true,
   });
   await browser.runtime.sendMessage({ type: "reconnect" });
@@ -68,6 +87,18 @@ form.addEventListener("submit", async (event) => {
 strictConsentInput?.addEventListener("change", async () => {
   await browser.storage.local.set({
     strictConsent: strictConsentInput.checked === true,
+  });
+});
+
+backgroundWindowDefaultInput?.addEventListener("change", async () => {
+  await browser.storage.local.set({
+    backgroundWindowDefault: backgroundWindowDefaultInput.checked,
+  });
+});
+
+autoCloseManagedTabsInput?.addEventListener("change", async () => {
+  await browser.storage.local.set({
+    autoCloseManagedTabs: autoCloseManagedTabsInput.checked,
   });
 });
 

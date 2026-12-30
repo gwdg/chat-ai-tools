@@ -49,7 +49,7 @@ export function canAutoApproveTab({ suppressConsent, managed }) {
  */
 export function originMatchesMatchPattern(pattern, origin) {
   try {
-    // Parse the match pattern manually: a URL parser may percent-encode the
+    // Parse the match pattern manually: Chrome's URL parser percent-encodes the
     // host wildcard "*" as "%2A", which would break subdomain matching.
     const text = String(pattern);
     const schemeEnd = text.indexOf("://");

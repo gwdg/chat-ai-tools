@@ -4,7 +4,7 @@
 
 import { normalizeNavigationUrl } from "./permissions.js";
 
-export const SERVER_INFO = { name: "chromium-mcp", version: "0.96" };
+export const SERVER_INFO = { name: "chromium-mcp", version: "0.97" };
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const TAB_ARG = {
@@ -56,7 +56,7 @@ export const TOOLS = [
   {
     name: "browser_open",
     description:
-      "Open an http(s) URL in a new tab, or navigate an existing tab. The user must approve access to the tab in a confirmation window.",
+      "Open an http(s) URL in a new tab, or navigate an existing tab. New tabs open in the extension's single unfocused background window by default (extension setting, on unless disabled); pass background:false to open in the active window. The user must approve access to existing tabs in a confirmation window.",
     inputSchema: {
       type: "object",
       properties: {
@@ -66,6 +66,11 @@ export const TOOLS = [
           type: "boolean",
           description:
             "Create a new tab. Default true when tabId is omitted; false reuses the active tab.",
+        },
+        background: {
+          type: "boolean",
+          description:
+            "Open a new tab in the extension's single background window (default follows the extension setting, on unless disabled). Set false to open in the active window instead.",
         },
         timeoutMs: {
           type: "integer",
@@ -561,13 +566,19 @@ export const TOOLS = [
   },
   {
     name: "browser_windows",
-    description: "List, focus, create or close browser windows.",
+    description:
+      "List, focus, create or close browser windows. Every extension-created tab in the background window is managed and not prompted; creating with background:true reuses that single window or creates a new one if it was closed.",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "focus", "create", "close"] },
         windowId: { type: "integer" },
         url: { type: "string" },
+        background: {
+          type: "boolean",
+          description:
+            "With action create: create or reuse the single extension background window instead of a normal focused window.",
+        },
       },
       required: ["action"],
       additionalProperties: false,
@@ -692,6 +703,7 @@ export async function callTool(relay, name, args, context = {}) {
         url,
         tabId: args.tabId,
         newTab: args.newTab,
+        background: args.background,
         timeoutMs: args.timeoutMs,
         maxChars: clampInteger(args.maxChars, 20_000, 1, 200_000),
       });
@@ -1008,6 +1020,7 @@ export async function callTool(relay, name, args, context = {}) {
         action: args.action,
         windowId: args.windowId,
         url: args.url,
+        background: args.background,
       });
       return textResult(JSON.stringify(result, null, 2));
     }

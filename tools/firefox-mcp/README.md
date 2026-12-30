@@ -43,6 +43,6 @@ subdomains; the development build also allows `http://localhost/*` and
 `http://127.0.0.1/*`. Override production origins with
 `FIREFOX_MCP_ALLOWED_ORIGINS="https://chat.example.org/*"`.
 
-The extension version is shared with the Chromium extension (currently 0.96).
+The extension version is shared with the Chromium extension (currently 0.97).
 Strict mode is read from the extension options; direct calls follow the
 per-action permissions Chat AI sends (`existing` / `selfCreated`).

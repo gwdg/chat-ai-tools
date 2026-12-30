@@ -49,6 +49,32 @@
           </span>
         </label>
 
+        <label class="checkbox-row">
+          <input
+            id="backgroundWindowDefault"
+            name="backgroundWindowDefault"
+            type="checkbox"
+            checked
+          />
+          <span>
+            Open new tabs from browser_open in the Chat AI background window by
+            default. Turn this off to open them in the active window; a tool
+            call can still override it.
+          </span>
+        </label>
+
+        <label class="checkbox-row">
+          <input
+            id="autoCloseManagedTabs"
+            name="autoCloseManagedTabs"
+            type="checkbox"
+          />
+          <span>
+            Auto-close managed tabs when a Chat AI run finishes. Only tabs the
+            extension created are closed.
+          </span>
+        </label>
+
         <div class="actions">
           <button id="save" type="submit">Save and connect</button>
           <button id="disconnect" type="button" class="secondary">

@@ -11,25 +11,84 @@
       <h1>Browser Control</h1>
       <p id="status" class="status">Checking relay…</p>
       <p id="detail" class="detail"></p>
+      <p id="tabStatus" class="tab-status">Checking tab…</p>
+
+      <section class="site-controls">
+        <p class="control-label">
+          Site rule <span id="siteHost" class="control-host"></span>
+        </p>
+        <div
+          id="siteRuleButtons"
+          class="site-rule-buttons"
+          role="group"
+          aria-label="Site permission"
+        >
+          <button type="button" class="rule-button" data-site-rule="allow">
+            Allow
+          </button>
+          <button type="button" class="rule-button" data-site-rule="ask">
+            Ask
+          </button>
+          <button type="button" class="rule-button" data-site-rule="block">
+            Block
+          </button>
+          <button type="button" class="rule-button" data-site-rule="always_ask">
+            Always ask
+          </button>
+        </div>
+      </section>
 
       <div class="actions">
         <button id="toggle" type="button">Disconnect</button>
         <button id="settings" type="button" class="secondary">Settings</button>
       </div>
-      <button id="revoke" type="button" class="secondary wide">
-        Revoke session grants
+      <button id="pause" type="button" class="secondary wide">
+        Pause control
       </button>
+      <div class="actions">
+        <button id="revokeTab" type="button" class="secondary">
+          Revoke this tab
+        </button>
+        <button id="revoke" type="button" class="secondary">
+          Revoke session grants
+        </button>
+      </div>
+
+      <section class="window-controls">
+        <p class="control-label">Background window</p>
+        <div class="window-actions">
+          <button id="focusBackground" type="button" class="secondary">
+            Focus
+          </button>
+          <button id="closeBackground" type="button" class="secondary">
+            Close window
+          </button>
+          <button
+            id="closeManaged"
+            type="button"
+            class="secondary wide"
+          >
+            Close managed tabs
+          </button>
+        </div>
+      </section>
 
       <p id="direct" class="detail"></p>
 
       <div class="audit">
-        <p class="audit-title">Recent actions</p>
+        <div class="audit-header">
+          <p class="audit-title">Recent actions</p>
+          <div class="audit-tools">
+            <button id="copyAudit" type="button" class="link-button">Copy</button>
+            <button id="clearAudit" type="button" class="link-button">Clear</button>
+          </div>
+        </div>
         <ul id="audit" class="audit-list"></ul>
       </div>
 
       <p class="note">
-        The assistant can only use a tab after you approve it. Session grants are
-        kept until the browser closes.
+        Existing tabs need your approval (or the site rule you choose above).
+        Tabs in the Chat AI background window are managed and skip confirmation.
       </p>
     </main>
     <script src="popup.js" type="module"></script>

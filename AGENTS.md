@@ -300,6 +300,28 @@ that controls the user's own browser. Its invariants:
   assistant itself created and tracks as managed. Existing user tabs must keep
   the normal confirmation/session-grant behavior. Never auto-approve a tab just
   because its URL or opener looks familiar.
+- **One managed background window.** New tabs from `browser_open` default to a
+  single unfocused window tracked in `chrome.storage.session`; create or reuse
+  it without user confirmation and recreate it after the user closes it. Tabs
+  the extension creates there are managed and skip Ask/strict confirmation, but
+  blocked sites, always-ask site rules and `Never` still apply. Only treat tabs
+  as background-managed when both the window id and managed-tab record match;
+  never mark a user tab. `background: false` opens in the active window, and
+  `browser_windows` with `action: "create", background: true` creates or reuses
+  the same window. Managed tabs use a per-tab `AI` toolbar badge and title, and
+  the popup reports the current tab's managed state and the background window's
+  managed-tab count. The options page controls the background-window default
+  (`backgroundWindowDefault`, on unless false) and auto-closing managed tabs
+  after a Chat AI run (`autoCloseManagedTabs`); Chat AI signals that with a
+  `run-end` direct message from its send hook.
+- **Pause, local site rules and audit.** `controlPaused` in local storage blocks
+  both direct MCP calls and relay commands and shows an `OFF` badge. Local
+  `siteRules` (`allowed`, `alwaysAsk`, `blocked`) take precedence over Chat AI
+  per-server site rules; `Never` tool policies still block. A local always-ask
+  rule bypasses session grants too. The popup's background-window actions must
+  only close tracked managed tabs/windows, and audit entries may store only
+  safe summaries (action, origin, tab/window ids), never typed text or page
+  content.
 - **Session grants are volatile and scoped.** When confirmation is enabled, store
   them in `chrome.storage.session`, keyed by tab id and origin. Do not write them
   to disk. Revoke on tab removal and expose a revoke action in the extension

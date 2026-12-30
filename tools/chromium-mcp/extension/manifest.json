@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chat AI Browser Control (MCP)",
-  "version": "0.96",
+  "version": "0.97",
   "description": "Lets Chat AI or a local MCP client control this Chromium browser, with per-action permissions.",
   "minimum_chrome_version": "116",
   "icons": {

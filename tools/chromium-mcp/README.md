@@ -54,6 +54,44 @@ list. It can be tested and inspected like any other MCP server, is covered by
 the MCP tool policy (`ask` / `always` / `never`) and by the brand's
 `external.mcp` restriction.
 
+### Background window
+
+New tabs opened by `browser_open` default to a single unfocused window owned by
+the extension, so the user can distinguish extension-managed tabs from their own
+window. The window id is kept in session storage; if the user closes it, the
+next call creates a replacement without asking. Tabs the extension creates there
+are tracked as managed and skip Ask/strict confirmation, while blocked sites,
+always-ask site rules and `Never` still apply. Pass `background: false` to open a
+new tab in the active window; `newTab: false` keeps navigating the active tab.
+`browser_windows` with `action: "create", background: true` creates or reuses
+that window, and `action: "list"` marks it with `background: true`.
+Managed tabs show an **AI** badge and managed title on the toolbar icon, and the
+popup reports whether the current tab is managed and how many managed tabs are
+in the background window.
+
+The extension options toggle whether new `browser_open` tabs default to the
+background window (on by default) and can auto-close all managed tabs after a
+Chat AI run. Chat AI sends `{type: "run-end"}` from its send hook when a chat
+turn finishes; the extension closes only tabs it created. The popup also has
+**Focus**, **Close window** and **Close managed tabs** controls for the
+background window.
+
+### Pause, site rules and audit
+
+The popup has a persisted **Pause control** switch (`controlPaused` in local
+storage). While paused, direct MCP calls and relay commands are refused, Chat AI
+reports the paused state, and the toolbar badge shows `OFF`.
+
+For the active http(s) site, the popup offers **Allow**, **Ask**, **Block** and
+**Always ask**. Local extension rules are stored in `siteRules` and take
+precedence over Chat AI's per-server site rules for that hostname; explicit
+`Never` tool policies still block. **Revoke this tab** clears session grants for
+just the active tab, alongside the existing global revoke button.
+
+The audit log records both direct and relay actions with source, tool, status,
+safe detail (action, origin, tab/window ids) and error, supports copying and
+clearing, and never stores typed text or page content.
+
 ## Requirements
 
 - Chromium, Google Chrome, or Microsoft Edge version 116 or newer.
@@ -188,7 +226,7 @@ schemes) cannot be controlled.
 |---|---|
 | `browser_status` | Check whether the extension is connected (relay mode only) |
 | `browser_tabs` | List tabs (details only for approved tabs) |
-| `browser_open` | Open a URL in a new tab or navigate an existing one |
+| `browser_open` | Open a URL in the extension's background window by default (`background: false` opens in the active window), or navigate an existing tab |
 | `browser_read` | Read text or HTML, optionally from a selector |
 | `browser_snapshot` | List interactive elements with stable ids |
 | `browser_click` | Click by snapshot id, selector, or visible text |
@@ -209,7 +247,7 @@ schemes) cannot be controlled.
 | `browser_clipboard` | Read or write the clipboard from an approved tab |
 | `browser_console`, `browser_network` | Captured console messages/errors, fetch/XHR requests and resource timings |
 | `browser_accessibility` | Simplified landmarks/headings/controls outline |
-| `browser_manage_tabs`, `browser_windows` | Pin/mute/duplicate tabs, move to a window; list/focus/create/close windows |
+| `browser_manage_tabs`, `browser_windows` | Pin/mute/duplicate tabs, move to a window; list/focus/create/close windows (`background: true` creates or reuses the single extension background window) |
 | `browser_bookmarks`, `browser_search_history`, `browser_downloads`, `browser_recently_closed` | Bookmarks, history search, recent downloads and recently closed tabs (Chrome) |
 | `browser_extract` / `browser_wait_for` | `urlContains`, `textGone`/hidden states and frame extraction |
 | `browser_history` | Go back, forward, or reload |
