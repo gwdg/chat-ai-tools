@@ -49,10 +49,18 @@ export function canAutoApproveTab({ suppressConsent, managed }) {
  */
 export function originMatchesMatchPattern(pattern, origin) {
   try {
-    const parsedPattern = new URL(String(pattern).replace(/\/\*$/, "/"));
+    // Parse the match pattern manually: Chrome's URL parser percent-encodes the
+    // host wildcard "*" as "%2A", which would break subdomain matching.
+    const text = String(pattern);
+    const schemeEnd = text.indexOf("://");
+    if (schemeEnd <= 0) return false;
+    const scheme = text.slice(0, schemeEnd).toLowerCase();
+    const host = text
+      .slice(schemeEnd + 3)
+      .split("/", 1)[0]
+      .toLowerCase();
     const parsedOrigin = new URL(origin);
-    if (parsedPattern.protocol !== parsedOrigin.protocol) return false;
-    const host = parsedPattern.hostname.toLowerCase();
+    if (`${scheme}:` !== parsedOrigin.protocol) return false;
     const target = parsedOrigin.hostname.toLowerCase();
     if (host.startsWith("*.")) {
       const suffix = host.slice(2);

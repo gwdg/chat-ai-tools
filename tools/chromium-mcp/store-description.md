@@ -1,7 +1,7 @@
 # Chrome Web Store item — fields to enter
 
 Copy/paste sheet for the Chrome Web Store Developer Dashboard item for
-**Chat AI Browser Control (MCP)**, version 0.95.
+**Chat AI Browser Control (MCP)**, version 0.96.
 
 Package to upload: `dist/chromium-mcp-extension.zip` (built with
 `npm run build:store`). The dev/preview build keeps the fixed unpacked id and
@@ -169,7 +169,7 @@ Enter one justification per requested permission in the dashboard:
 
 - [ ] Build the package: `cd tools/chromium-mcp && npm test && npm run build:store`
 - [ ] Upload `dist/chromium-mcp-extension.zip`
-- [ ] Check `dist/store/manifest.json`: no `key`, version 0.95,
+- [ ] Check `dist/store/manifest.json`: no `key`, version 0.96,
       `externally_connectable` contains the production origins + localhost.
 - [ ] Fill listing text, category, screenshots, privacy policy URL and every
       permission justification.

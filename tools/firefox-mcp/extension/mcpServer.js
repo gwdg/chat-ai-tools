@@ -4,7 +4,7 @@
 
 import { normalizeNavigationUrl } from "./permissions.js";
 
-export const SERVER_INFO = { name: "chromium-mcp", version: "0.95" };
+export const SERVER_INFO = { name: "chromium-mcp", version: "0.96" };
 export const PROTOCOL_VERSION = "2025-06-18";
 
 const TAB_ARG = {

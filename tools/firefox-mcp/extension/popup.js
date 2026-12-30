@@ -16,7 +16,8 @@ const directOrigins = (
 )
   .map((pattern) => {
     try {
-      return new URL(pattern.replace(/\/\*$/, "/")).host;
+      // Match-pattern wildcard hosts can be percent-encoded as %2A.
+      return new URL(pattern.replace(/\/\*$/, "/")).host.replace(/%2A/gi, "*");
     } catch {
       return pattern;
     }

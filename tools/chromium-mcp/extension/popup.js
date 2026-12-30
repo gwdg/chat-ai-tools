@@ -16,7 +16,8 @@ const directOrigins = (
 )
   .map((pattern) => {
     try {
-      return new URL(pattern.replace(/\/\*$/, "/")).host;
+      // Chrome canonicalizes the match-pattern wildcard host as %2A.
+      return new URL(pattern.replace(/\/\*$/, "/")).host.replace(/%2A/gi, "*");
     } catch {
       return pattern;
     }
